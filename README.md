@@ -82,3 +82,12 @@ in that browser. Songs without a music video show "No music video found". The vi
 
 The video also has **full screen** (button in the panel, or double-click the picture) with play/pause, previous and next that hide
 when the mouse is still, and the **Video** entry in the sidebar opens it as a full page.
+
+## Tablets and touch screens
+
+On touch devices the buttons, rows and menus are larger, the shelves swipe, and tapping the song in the player bar opens a
+**Now playing** page (big cover, controls, volume, "Up next" you can tap). To show SpotTube in a dashboard, add a **Panel (1 card)**
+view with a Webpage card for `http://<your HA IP>:8099`.
+
+If the video doesn't play on a device, the panel says why (for example "error 4: format not supported"). It first retries
+with a smaller 480p picture, and shows "Tap to start the video" if the browser blocks autoplay.

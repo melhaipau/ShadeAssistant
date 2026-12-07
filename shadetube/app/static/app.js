@@ -109,7 +109,7 @@ async function toggleLike(t, btn) {
     setLike(btn, t.liked);
     toast(want ? "Added to Liked Songs" : "Removed from Liked Songs");
     S.cache = {}; if (S.likedLoaded) S.likedLoaded = false;
-    if (btn.id === "bLike") S.np.key = null; else syncBarHeart(t);
+    if (btn.id === "bLike" || btn.id === "nLike") { setLike($("#bLike"), t.liked); } else syncBarHeart(t);
   } catch (e) { toast(e.message, true); }
   btn.disabled = false;
 }
@@ -149,7 +149,7 @@ document.addEventListener("click", (e) => {
   else if (act === "playall") sendPlay(S.tracks, "play");
   else if (act === "shuffleall") sendPlay(S.tracks, "play", true);
   else if (act === "more") loadMoreLiked();
-  else if (act === "like") toggleLike(b.id === "bLike" ? S.np.cur : S.tracks[i], b);
+  else if (act === "like") toggleLike(b.id === "bLike" || b.id === "nLike" ? S.np.cur : S.tracks[i], b);
   else if (act === "albumsave") toggleAlbumSave(b);
   else if (act === "login") spLogin();
   else if (act === "qjump") queueOp("queue/jump", i);
@@ -195,6 +195,7 @@ async function route() {
     else if (name === "ytalbum") await viewDetail("ytalbum", arg);
     else if (name === "queue") paintQueue();
     else if (name === "video") viewVideo();
+    else if (name === "now") viewNow();
     else if (name === "connect") viewConnect();
     else await viewHome();
   } catch (e) {
@@ -507,6 +508,7 @@ function paintBar() {
   $("#fill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
   if (n && n.volume != null && document.activeElement !== $("#vol")) $("#vol").value = Math.round(n.volume * 100);
   if ((c && c.thumb || "") !== lastArt) { lastArt = (c && c.thumb) || ""; tint(lastArt); }
+  updateNow();
   const sig = queueSig();
   if (sig !== S.navSig) { S.navSig = sig; renderNav(location.hash || "#/home"); if ((location.hash || "").startsWith("#/queue")) paintQueue(); }
 }
@@ -621,6 +623,49 @@ const vWake = () => { const p = $("#vpanel"); p.classList.remove("idle"); clearT
 $("#vpanel").addEventListener("mousemove", vWake); $("#vpanel").addEventListener("touchstart", vWake, { passive: true });
 document.addEventListener("fullscreenchange", () => { vWake(); if (!document.fullscreenElement) $("#vpanel").classList.remove("idle"); });
 
+const onNowPage = () => (location.hash || "").startsWith("#/now");
+function viewNow() {
+  $("#view").innerHTML = `<div class="nowpage">
+    <div class="ncover"><img id="nCover" alt="" hidden><div class="nph" id="nPh">${I.disc}</div></div>
+    <div class="nbody">
+      <h1 id="nTitle">Nothing playing</h1>
+      <div class="nsub" id="nSub"></div>
+      <div class="nprog"><span id="nNow">0:00</span><div class="track"><i id="nFill"></i></div><span id="nEnd">0:00</span></div>
+      <div class="nctl">
+        <button id="nLike" class="ib like" data-act="like" aria-label="Add to Liked Songs"></button>
+        <button id="nPrev" class="ib" aria-label="Previous">${I.prev}</button>
+        <button id="nPlay" class="ib big" aria-label="Play"></button>
+        <button id="nNext" class="ib" aria-label="Next">${I.next}</button>
+        <button id="nVideo" class="ib" aria-label="Music video">${I.video}</button>
+      </div>
+      <label class="nvol"><span class="sr">Volume</span><input id="nVol" type="range" min="0" max="100" value="40"></label>
+      <h2>Up next</h2><div id="nQueue"></div>
+    </div></div>`;
+  $("#nPrev").onclick = () => control("prev"); $("#nNext").onclick = () => control("next");
+  $("#nPlay").onclick = () => control(S.now && S.now.state === "playing" ? "pause" : "play");
+  $("#nVideo").onclick = () => { location.hash = "#/video"; };
+  let t; $("#nVol").oninput = (e) => { clearTimeout(t); t = setTimeout(() => control("volume", e.target.value / 100), 150); };
+  updateNow();
+}
+function updateNow() {
+  if (!onNowPage() || !$("#nTitle")) return;
+  const n = S.now, c = n && n.current, playing = n && n.state === "playing";
+  $("#nTitle").textContent = c ? c.title : "Nothing playing";
+  $("#nSub").innerHTML = c ? esc(c.artist) + (c.album_id && c.album ? ` · <a href="${albumHref(c.album_id)}">${esc(c.album)}</a>` : c.album ? " · " + esc(c.album) : "") : "Play something from Search or your library";
+  const img = $("#nCover");
+  if (c && c.thumb) { if (img.getAttribute("src") !== c.thumb) img.src = c.thumb; img.hidden = false; $("#nPh").hidden = true; } else { img.hidden = true; $("#nPh").hidden = false; }
+  $("#nPlay").innerHTML = playing ? I.pause : I.play;
+  $("#nPrev").disabled = !(n && n.can_prev);
+  const dur = c && c.duration, pos = n && n.position;
+  $("#nNow").textContent = pos != null ? fmt(pos) : "0:00"; $("#nEnd").textContent = dur ? fmt(dur) : "0:00";
+  $("#nFill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
+  if (n && n.volume != null && document.activeElement !== $("#nVol")) $("#nVol").value = Math.round(n.volume * 100);
+  const like = $("#bLike"); $("#nLike").hidden = like.hidden; setLike($("#nLike"), like.classList.contains("on"));
+  const q = (n && n.queue) || [];
+  $("#nQueue").innerHTML = q.length ? q.slice(0, 8).map((t, i) => `<button class="nq" data-act="qjump" data-i="${i}"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></button>`).join("") : '<p class="muted">Nothing queued.</p>';
+}
+$(".np").addEventListener("click", (e) => { if (!e.target.closest("a,button")) location.hash = "#/now"; });
+
 function setVideoOpen(on) {
   V.open = on;
   try { localStorage.setItem("spottube.video", on ? "1" : "0"); } catch { /* private mode */ }
@@ -662,12 +707,40 @@ async function syncVideo() {
     const info = await api("video/info?" + q);
     if (V.key !== key) return;
     if (!info.video_id) { $("#vNone").textContent = "No music video found for this song."; return; }
-    V.vid = info.video_id;
-    $("#vNone").hidden = true; vid.hidden = false;
-    vid.src = new URL("api/video/" + info.video_id, document.baseURI).href;
-    videoTick(true);
+    V.vid = info.video_id; V.lite = false;
+    loadVideo(vid);
   } catch (e) { if (V.key === key) $("#vNone").textContent = "Couldn't load the video (" + e.message + ")."; }
 }
+
+function loadVideo(vid) {
+  const msg = $("#vNone"), key = V.key;
+  msg.hidden = true; vid.hidden = false;
+  vid.src = new URL("api/video/" + V.vid + (V.lite ? "?lite=1" : ""), document.baseURI).href;
+  vid.load();
+  clearTimeout(V.dog);
+  V.dog = setTimeout(() => {  // nothing to show after 8 s: say why instead of a blank screen
+    if (V.key === key && vid.readyState < 2 && !vid.error) {
+      if (!V.lite) { V.lite = true; loadVideo(vid); } else vMsg(`The video isn't loading (network ${vid.networkState}, ready ${vid.readyState}).`);
+    }
+  }, 8000);
+}
+function vMsg(text, tap) {
+  const msg = $("#vNone");
+  msg.hidden = false; msg.textContent = text;
+  if (tap) {
+    const b = document.createElement("button"); b.className = "btn pri"; b.textContent = "Tap to start the video";
+    b.onclick = () => { msg.hidden = true; $("#vid").hidden = false; $("#vid").play().catch(() => {}); videoTick(true); };
+    msg.append(document.createElement("br"), b);
+  }
+}
+$("#vid").addEventListener("error", () => {
+  const v = $("#vid"), code = v.error && v.error.code;
+  if (!V.vid) return;
+  if (!V.lite) { V.lite = true; loadVideo(v); return; }  // try the smaller picture once
+  v.hidden = true;
+  vMsg(`This device couldn't play the video (error ${code || "?"}${code === 4 ? ": format not supported" : ""}).`);
+});
+$("#vid").addEventListener("playing", () => { clearTimeout(V.dog); });
 
 /* Keeps the picture on the speaker's position (the add-on polls it every 2 s; we run it forward between polls). */
 function videoTick(force) {
@@ -677,7 +750,7 @@ function videoTick(force) {
   const pos = (n.position || 0) + (playing ? (Date.now() - (S.nowAt || Date.now())) / 1000 : 0) + V.off;
   const target = Math.max(0, pos);
   if (Math.abs(vid.currentTime - target) > (playing ? 1.2 : 0.3) || force) vid.currentTime = target;
-  if (playing && vid.paused) vid.play().catch(() => {});
+  if (playing && vid.paused) vid.play().catch((e) => { if (e && e.name === "NotAllowedError" && $("#vNone").hidden) vMsg("The browser needs a tap to start video.", true); });
   else if (!playing && !vid.paused) vid.pause();
 }
 setInterval(() => videoTick(false), 700);

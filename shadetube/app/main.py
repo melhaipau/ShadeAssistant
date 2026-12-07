@@ -47,9 +47,12 @@ VIDEO_FORMAT = ("bestvideo[height<=720][vcodec^=avc1]/bestvideo[height<=720][ext
                 "bestvideo[height<=720]/best[height<=720]/best")
 
 
-def _resolve(video_id: str, video: bool = False) -> dict:
+LITE_FORMAT = "bestvideo[height<=480][vcodec^=avc1]/best[height<=480][ext=mp4]/best[height<=480]/best"
+
+
+def _resolve(video_id: str, video: bool | str = False) -> dict:
     opts = {
-        "format": VIDEO_FORMAT if video else "bestaudio[ext=m4a]/bestaudio/best",
+        "format": (LITE_FORMAT if video == "lite" else VIDEO_FORMAT) if video else "bestaudio[ext=m4a]/bestaudio/best",
         "quiet": True,
         "noplaylist": True,
         "skip_download": True,
@@ -62,8 +65,8 @@ def _resolve(video_id: str, video: bool = False) -> dict:
     return {"url": info["url"], "headers": headers, "at": time.time()}
 
 
-async def get_stream(video_id: str, video: bool = False) -> dict:
-    key = ("v:" if video else "") + video_id
+async def get_stream(video_id: str, video: bool | str = False) -> dict:
+    key = (f"v{video if video == 'lite' else ''}:" if video else "") + video_id
     hit = _cache.get(key)
     if hit and time.time() - hit["at"] < CACHE_TTL:
         return hit
@@ -334,10 +337,10 @@ async def ytm_album(bid: str):
     return {"name": a.get("title"), "owner": owner, "year": a.get("year"), "image": img, "tracks": tracks}
 
 
-async def proxy_stream(video_id: str, request: Request, video: bool = False):
+async def proxy_stream(video_id: str, request: Request, video: bool | str = False):
     if not ID_RE.match(video_id):
         raise HTTPException(400, "Bad video id")
-    key = ("v:" if video else "") + video_id
+    key = (f"v{video if video == 'lite' else ''}:" if video else "") + video_id
     for attempt in (1, 2):
         s = await get_stream(video_id, video)
         headers = dict(s["headers"])
@@ -413,8 +416,9 @@ async def video_info(id: str, title: str = "", artist: str = "", duration: int |
 
 
 @app.api_route("/api/video/{video_id}", methods=["GET", "HEAD"])
-async def video_stream(video_id: str, request: Request):
-    return await proxy_stream(video_id, request, video=True)
+async def video_stream(video_id: str, request: Request, lite: bool = False):
+    """lite=1: a smaller (480p, H.264) picture for devices that can't play the 720p one."""
+    return await proxy_stream(video_id, request, video="lite" if lite else True)
 
 
 # ───────────────────────── Playback API ─────────────────────────

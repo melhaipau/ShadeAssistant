@@ -1,5 +1,5 @@
 name: SpotTube
-version: "0.8.1"
+version: "0.9.0"
 slug: shadetube
 description: Search YouTube Music, browse your Spotify library and play it on your Home Assistant speakers
 arch: [amd64, aarch64]

@@ -1,17 +1,13 @@
-"""ShadeTube backend: YouTube Music search, Spotify library (official API, PKCE),
+"""ShadeTube backend: YouTube Music search, Spotify library (web-player channel, no Premium),
 a per-speaker queue, and an audio proxy for Home Assistant media players."""
 import asyncio
-import base64
-import hashlib
-import json
+import functools
 import os
 import random
 import re
-import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 import yt_dlp
@@ -21,6 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from ytmusicapi import YTMusic
 
+from spotify_web import ApiError, AuthError, SpotifyWeb
+
 
 def env(name: str) -> str:
     v = os.environ.get(name, "")
@@ -29,13 +27,10 @@ def env(name: str) -> str:
 
 BASE_URL = env("BASE_URL").rstrip("/")
 DEFAULT_PLAYER = env("DEFAULT_PLAYER")
-CLIENT_ID = env("SPOTIFY_CLIENT_ID")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 HA_API = "http://supervisor/core/api"
-REDIRECT_URI = "http://127.0.0.1:8099/callback"
-SCOPES = "playlist-read-private playlist-read-collaborative user-library-read"
 DATA_DIR = "/data" if os.path.isdir("/data") else "/tmp"
-SP_FILE = os.path.join(DATA_DIR, "spotify.json")
+SP_FILE = os.path.join(DATA_DIR, "spotify_web.json")
 CACHE_TTL = 3600
 ID_RE = re.compile(r"^[\w-]{11}$")
 
@@ -231,7 +226,6 @@ async def watcher() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    _load_spotify()
     task = asyncio.create_task(watcher())
     yield
     task.cancel()
@@ -400,208 +394,87 @@ async def now(entity_id: str):
     }
 
 
-# ───────────────────────── Spotify (official API, PKCE) ─────────────────────────
-SP = {"access": "", "expires": 0.0, "refresh": "", "name": ""}
-PENDING: dict[str, str] = {}
+# ───────────────────────── Spotify (web-player channel, sp_dc cookie) ─────────────────────────
+sp = SpotifyWeb(SP_FILE)
 
 
-def _load_spotify() -> None:
-    try:
-        with open(SP_FILE) as f:
-            SP.update(json.load(f))
-    except (OSError, ValueError):
-        pass
-
-
-def _save_spotify() -> None:
-    with open(SP_FILE, "w") as f:
-        json.dump(SP, f)
-    os.chmod(SP_FILE, 0o600)
-
-
-async def _token_request(data: dict) -> None:
-    async with httpx.AsyncClient(timeout=20) as c:
-        r = await c.post("https://accounts.spotify.com/api/token", data=data)
-    if r.status_code >= 400:
-        raise HTTPException(400, f"Spotify rejected the login: {r.text[:200]}")
-    j = r.json()
-    SP["access"] = j["access_token"]
-    SP["expires"] = time.time() + j.get("expires_in", 3600) - 60
-    if j.get("refresh_token"):
-        SP["refresh"] = j["refresh_token"]
-    _save_spotify()
-
-
-async def sp_get(path: str, **params) -> dict:
-    if not CLIENT_ID:
-        raise HTTPException(400, "Add your Spotify Client ID in the app configuration first")
-    if not SP["refresh"]:
-        raise HTTPException(401, "Spotify is not connected")
-    for attempt in (1, 2):
-        if time.time() >= SP["expires"]:
-            await _token_request({"grant_type": "refresh_token", "refresh_token": SP["refresh"], "client_id": CLIENT_ID})
-        async with httpx.AsyncClient(timeout=20) as c:
-            r = await c.get(f"https://api.spotify.com/v1{path}", params=params,
-                            headers={"Authorization": f"Bearer {SP['access']}"})
-        if r.status_code == 401 and attempt == 1:
-            SP["expires"] = 0
-            continue
-        break
-    if r.status_code == 403:
-        raise HTTPException(403, "Spotify won't share this. In development mode it only shares playlists you own or "
-                                 "collaborate on, and your account must be listed under User Management in the Spotify dashboard.")
-    if r.status_code == 429:
-        raise HTTPException(429, "Spotify is limiting requests. Try again in a minute.")
-    if r.status_code >= 400:
-        raise HTTPException(502, f"Spotify error {r.status_code}: {r.text[:160]}")
-    return r.json()
-
-
-async def sp_all(path: str, limit: int = 50, cap: int = 400, **params) -> list:
-    items, offset = [], 0
-    while offset < cap:
-        j = await sp_get(path, limit=limit, offset=offset, **params)
-        items += j.get("items", [])
-        if not j.get("next"):
-            break
-        offset += limit
-    return items
-
-
-def pick_img(images: list | None, target: int = 300) -> str | None:
-    if not images:
-        return None
-    return min(images, key=lambda i: abs((i.get("width") or 640) - target))["url"]
-
-
-def norm_track(t: dict | None, album_img: str | None = None, album_name: str | None = None) -> dict | None:
-    if not t or t.get("type", "track") != "track" or not t.get("name"):
-        return None
-    alb = t.get("album") or {}
-    return {
-        "title": t["name"],
-        "artist": ", ".join(a["name"] for a in t.get("artists", [])),
-        "album": alb.get("name") or album_name,
-        "duration": (t.get("duration_ms") or 0) // 1000 or None,
-        "thumb": pick_img(alb.get("images")) or album_img,
-    }
+def sp_guard(fn):
+    """Turn Spotify client errors into HTTP errors the UI can show."""
+    @functools.wraps(fn)
+    async def wrapper(*a, **kw):
+        if not sp.connected:
+            raise HTTPException(401, "Spotify is not connected")
+        try:
+            return await fn(*a, **kw)
+        except AuthError as err:
+            raise HTTPException(401, str(err)) from err
+        except ApiError as err:
+            raise HTTPException(err.status if err.status in (404, 429) else 502, str(err)) from err
+        except httpx.HTTPError as err:
+            raise HTTPException(502, f"Couldn't reach Spotify: {err}") from err
+    return wrapper
 
 
 @app.get("/api/spotify/status")
 async def sp_status():
-    return {"configured": bool(CLIENT_ID), "connected": bool(SP["refresh"]), "name": SP["name"],
-            "redirect_uri": REDIRECT_URI}
+    return {"connected": sp.connected, "name": sp.name}
+
+
+class LoginReq(BaseModel):
+    cookie: str
 
 
 @app.post("/api/spotify/login")
-async def sp_login():
-    if not CLIENT_ID:
-        raise HTTPException(400, "Add your Spotify Client ID in the app configuration first")
-    verifier = secrets.token_urlsafe(64)
-    state = secrets.token_urlsafe(16)
-    PENDING.clear()
-    PENDING.update({"verifier": verifier, "state": state})
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    q = urlencode({
-        "response_type": "code", "client_id": CLIENT_ID, "scope": SCOPES, "redirect_uri": REDIRECT_URI,
-        "code_challenge_method": "S256", "code_challenge": challenge, "state": state,
-    })
-    return {"url": f"https://accounts.spotify.com/authorize?{q}"}
-
-
-class FinishReq(BaseModel):
-    url: str
-
-
-@app.post("/api/spotify/finish")
-async def sp_finish(req: FinishReq):
-    if not PENDING:
-        raise HTTPException(400, "Start again with Connect Spotify")
-    qs = parse_qs(urlparse(req.url.strip()).query)
-    if qs.get("error"):
-        raise HTTPException(400, f"Spotify said: {qs['error'][0]}")
-    if qs.get("state", [""])[0] != PENDING["state"] or not qs.get("code"):
-        raise HTTPException(400, "That address isn't from this login. Copy the full address from the browser's address bar.")
-    await _token_request({
-        "grant_type": "authorization_code", "code": qs["code"][0], "redirect_uri": REDIRECT_URI,
-        "client_id": CLIENT_ID, "code_verifier": PENDING["verifier"],
-    })
-    PENDING.clear()
+async def sp_login(req: LoginReq):
     try:
-        me = await sp_get("/me")
-        SP["name"] = me.get("display_name") or me.get("id") or ""
-        _save_spotify()
-    except HTTPException:
-        pass
-    return {"ok": True, "name": SP["name"]}
+        name = await sp.login(req.cookie)
+    except AuthError as err:
+        raise HTTPException(400 if err.refused else 502, str(err)) from err
+    except ApiError as err:
+        raise HTTPException(502, str(err)) from err
+    except httpx.HTTPError as err:
+        raise HTTPException(502, f"Couldn't reach Spotify: {err}") from err
+    return {"ok": True, "name": name}
 
 
 @app.post("/api/spotify/logout")
 async def sp_logout():
-    SP.update({"access": "", "expires": 0.0, "refresh": "", "name": ""})
-    _save_spotify()
+    sp.logout()
     return {"ok": True}
 
 
 @app.get("/api/spotify/playlists")
+@sp_guard
 async def sp_playlists():
-    out = []
-    for p in await sp_all("/me/playlists"):
-        if not p:
-            continue
-        cnt = (p.get("items") or p.get("tracks") or {}).get("total")
-        out.append({"id": p["id"], "name": p["name"], "owner": (p.get("owner") or {}).get("display_name"),
-                    "image": pick_img(p.get("images")), "count": cnt})
-    return out
+    return await sp.playlists()
 
 
 @app.get("/api/spotify/albums")
+@sp_guard
 async def sp_albums():
-    out = []
-    for it in await sp_all("/me/albums"):
-        a = it.get("album") or {}
-        if not a.get("id"):
-            continue
-        out.append({"id": a["id"], "name": a["name"], "artist": ", ".join(x["name"] for x in a.get("artists", [])),
-                    "image": pick_img(a.get("images")), "year": (a.get("release_date") or "")[:4],
-                    "count": a.get("total_tracks")})
-    return out
+    return await sp.albums()
 
 
 @app.get("/api/spotify/liked")
+@sp_guard
 async def sp_liked(offset: int = 0):
-    j = await sp_get("/me/tracks", limit=50, offset=offset)
-    tracks = [t for t in (norm_track(i.get("track")) for i in j.get("items", [])) if t]
-    return {"tracks": tracks, "total": j.get("total", 0), "next": offset + 50 if j.get("next") else None}
+    return await sp.liked(offset)
 
 
 @app.get("/api/spotify/playlist/{pid}")
+@sp_guard
 async def sp_playlist(pid: str):
-    meta = await sp_get(f"/playlists/{pid}", fields="name,owner(display_name),images")
-    items = await sp_all(f"/playlists/{pid}/items", limit=100, cap=500)
-    tracks = [t for t in (norm_track(i.get("item") or i.get("track")) for i in items if i) if t]
-    return {"name": meta.get("name"), "owner": (meta.get("owner") or {}).get("display_name"),
-            "image": pick_img(meta.get("images"), 400), "tracks": tracks}
+    if not re.fullmatch(r"[A-Za-z0-9]{22}", pid):
+        raise HTTPException(400, "Bad playlist id")
+    return await sp.playlist(pid)
 
 
 @app.get("/api/spotify/album/{aid}")
+@sp_guard
 async def sp_album(aid: str):
-    a = await sp_get(f"/albums/{aid}")
-    img = pick_img(a.get("images"), 400)
-    items = (a.get("tracks") or {}).get("items", [])
-    nxt = (a.get("tracks") or {}).get("next")
-    pages = 0
-    while nxt and pages < 4:
-        async with httpx.AsyncClient(timeout=20) as c:
-            r = await c.get(nxt, headers={"Authorization": f"Bearer {SP['access']}"})
-        if r.status_code >= 400:
-            break
-        j = r.json()
-        items += j.get("items", [])
-        nxt, pages = j.get("next"), pages + 1
-    tracks = [t for t in (norm_track({**i, "type": "track"}, img, a.get("name")) for i in items) if t]
-    return {"name": a.get("name"), "owner": ", ".join(x["name"] for x in a.get("artists", [])),
-            "image": img, "year": (a.get("release_date") or "")[:4], "tracks": tracks}
+    if not re.fullmatch(r"[A-Za-z0-9]{22}", aid):
+        raise HTTPException(400, "Bad album id")
+    return await sp.album(aid)
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True), name="ui")

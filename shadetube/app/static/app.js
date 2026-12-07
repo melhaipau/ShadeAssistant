@@ -91,8 +91,7 @@ document.addEventListener("click", (e) => {
   else if (act === "playall") sendPlay(S.tracks, "play");
   else if (act === "shuffleall") sendPlay(S.tracks, "play", true);
   else if (act === "more") loadMoreLiked();
-  else if (act === "connect") spConnect();
-  else if (act === "finish") spFinish();
+  else if (act === "login") spLogin();
   else if (act === "logout") spLogout();
 });
 
@@ -154,7 +153,7 @@ async function library() {
   return S.library;
 }
 
-const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.count ?? ""} songs${p.owner ? " · " + esc(p.owner) : ""}</span></a>`;
+const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
 async function viewHome() {
@@ -230,37 +229,28 @@ async function refreshStatus() {
 
 function viewConnect() {
   const sp = S.sp;
-  const done = sp.connected;
-  $("#view").innerHTML = `<h1>Spotify</h1>` + (done
-    ? `<div class="note"><b>Connected${sp.name ? " as " + esc(sp.name) : ""}.</b><p class="muted">Your playlists, saved albums and liked songs show up in the sidebar. Songs play from their matching YouTube Music recording.</p>
+  $("#view").innerHTML = `<h1>Spotify</h1>` + (sp.connected
+    ? `<div class="note"><b>Connected${sp.name ? " as " + esc(sp.name) : ""}.</b><p class="muted">Your playlists, saved albums and liked songs show up in the sidebar. Songs play from their matching YouTube Music recording. A free account is fine.</p>
         <button class="btn" data-act="logout">Disconnect</button></div>`
-    : `<div class="note"><p style="margin-top:0">This uses Spotify's official login. You'll create a free Spotify developer app once, so ShadeTube can read your library. Your Spotify account needs Premium to own a developer app.</p>
+    : `<div class="note"><p style="margin-top:0">Sign in with the cookie your browser already has from Spotify. No developer app and no Premium needed.</p>
       <ol class="steps">
-        <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener"><u>Spotify developer dashboard</u></a> and click <b>Create app</b>.</li>
-        <li>Set the redirect URI to <code>${esc(sp.redirect_uri || "http://127.0.0.1:8099/callback")}</code> and tick <b>Web API</b>.</li>
-        <li>Copy the app's <b>Client ID</b> into this app's configuration as <code>spotify_client_id</code>, save, then restart the app.</li>
-        <li>${sp.configured ? "Click <b>Connect Spotify</b> below and approve access." : "<span class='muted'>After the restart, click Connect Spotify here.</span>"}</li>
-        <li>Your browser will then show a page that can't load. That's expected. Copy its full address from the address bar and paste it below.</li>
+        <li>In your browser, log in at <a href="https://open.spotify.com" target="_blank" rel="noopener"><u>open.spotify.com</u></a>.</li>
+        <li>Open developer tools (F12), then <b>Application</b> (Chrome, Edge) or <b>Storage</b> (Firefox) and <b>Cookies</b> → <code>https://open.spotify.com</code>.</li>
+        <li>Copy the value of the cookie named <code>sp_dc</code> and paste it below.</li>
       </ol>
-      <div class="acts"><button class="btn pri" data-act="connect" ${sp.configured ? "" : "disabled"}>Connect Spotify</button></div>
-      <div class="field"><input id="pasted" placeholder="http://127.0.0.1:8099/callback?code=…" aria-label="Address from the browser"><button class="btn" data-act="finish">Finish</button></div>
+      <div class="field"><input id="cookie" type="password" autocomplete="off" placeholder="sp_dc value" aria-label="sp_dc cookie"><button class="btn pri" data-act="login">Connect</button></div>
+      <p class="muted" style="margin-bottom:0">The cookie works like a login for your Spotify account. It stays in this app's private storage and is only sent to Spotify. Use at your own risk: this isn't an official Spotify feature, and it breaks Spotify's terms of use. Changing your Spotify password signs this out.</p>
     </div>`);
 }
 
-async function spConnect() {
+async function spLogin() {
+  const cookie = ($("#cookie") || {}).value || "";
+  if (!cookie.trim()) return toast("Paste the sp_dc value first", true);
+  const btn = $('[data-act="login"]'); if (btn) btn.disabled = true;
   try {
-    const { url } = await post("spotify/login", {});
-    window.open(url, "_blank", "noopener");
-    toast("Approve access in the new tab, then paste the address here");
-  } catch (e) { toast(e.message, true); }
-}
-async function spFinish() {
-  const url = ($("#pasted") || {}).value || "";
-  if (!url.trim()) return toast("Paste the address first", true);
-  try {
-    await post("spotify/finish", { url });
+    await post("spotify/login", { cookie });
     S.library = null; await refreshStatus(); toast("Spotify connected"); location.hash = "#/home"; route();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
 }
 async function spLogout() {
   await post("spotify/logout", {}); S.library = null; await refreshStatus(); toast("Disconnected"); route();

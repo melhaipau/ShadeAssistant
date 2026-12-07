@@ -1,5 +1,5 @@
 name: ShadeTube
-version: "0.2.0"
+version: "0.3.0"
 slug: shadetube
 description: Search YouTube Music, browse your Spotify library and play it on your Home Assistant speakers
 arch: [amd64, aarch64]
@@ -14,8 +14,6 @@ ports:
 options:
   base_url: ""
   default_player: ""
-  spotify_client_id: ""
 schema:
   base_url: str?
   default_player: str?
-  spotify_client_id: str?

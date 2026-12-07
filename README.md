@@ -20,15 +20,22 @@ and play it on any HA speaker. Two parts:
    entity: media_player.shadetube
    ```
 
-## Spotify library (optional)
-The app's web UI can show your Spotify playlists, saved albums and liked songs and play them from matching YouTube Music recordings.
-It uses Spotify's official login (PKCE), not the unofficial web-player cookie method.
+## Spotify library (optional, no Premium needed)
+The web UI can show your Spotify playlists, saved albums and liked songs and play them from matching YouTube Music recordings.
+It signs in the way the Windows ShadeTube app does: with your `sp_dc` cookie from open.spotify.com, exchanged for a web-player token
+and used against Spotify's internal Pathfinder API. No developer app, no Premium.
 
-1. Create an app at <https://developer.spotify.com/dashboard>. Redirect URI: `http://127.0.0.1:8099/callback`. Tick **Web API**.
-2. Paste its Client ID into the app option `spotify_client_id`, save, restart the app.
-3. In the web UI open **Spotify**, click **Connect Spotify**, approve, then copy the address of the page that fails to load and paste it back.
+1. Log in at <https://open.spotify.com> in your browser.
+2. Developer tools (F12) → Application/Storage → Cookies → `https://open.spotify.com` → copy the `sp_dc` value.
+3. In the app's web UI open **Spotify**, paste it and click **Connect**.
 
-Spotify's limits for new developer apps: the app owner needs Premium, up to five authorised users, and only playlists you own or collaborate on return their tracks.
+Notes: this isn't an official Spotify feature and breaks Spotify's terms; it can stop working when Spotify changes things
+(the app re-learns query hashes and the rotating signing secret on its own, but not every change). The cookie is a login for your
+account, stored in the app's private `/data` folder. Changing your Spotify password signs it out.
+The signing secret is read at runtime from the ShadeTube author's published list, with a built-in fallback.
+Playlist track counts aren't shown (the library list doesn't include them).
+
+Tests for the Spotify client run offline: `python3 tests/test_spotify_web.py`.
 
 ## Use from automations
 ```yaml

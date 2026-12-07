@@ -164,6 +164,7 @@ const NAV = [
   ["#/playlists", "Playlists", I.list],
   ["#/albums", "Albums", I.disc],
   ["#/liked", "Liked songs", I.heart],
+  ["#/video", "Video", I.video],
   ["#/queue", "Queue", I.queue],
   ["#/connect", "Spotify", I.link],
 ];
@@ -180,6 +181,7 @@ async function route() {
   const hash = location.hash || "#/home";
   const [, name, arg] = hash.match(/^#\/([^/]*)\/?(.*)$/) || [];
   renderNav(hash);
+  syncVideo();
   const v = $("#view");
   v.innerHTML = '<div class="empty">Loading…</div>';
   $("#main").scrollTop = 0;
@@ -192,6 +194,7 @@ async function route() {
     else if (name === "album") await viewDetail("album", arg);
     else if (name === "ytalbum") await viewDetail("ytalbum", arg);
     else if (name === "queue") paintQueue();
+    else if (name === "video") viewVideo();
     else if (name === "connect") viewConnect();
     else await viewHome();
   } catch (e) {
@@ -596,6 +599,28 @@ const offKey = () => "spottube.voff." + V.key;
 const loadOff = () => { try { return parseFloat(localStorage.getItem(offKey())) || 0; } catch { return 0; } };
 const showOff = () => { $("#vOff").textContent = (V.off >= 0 ? "+" : "") + V.off.toFixed(1) + "s"; };
 
+const onVideoPage = () => (location.hash || "").startsWith("#/video");
+function viewVideo() {
+  $("#view").innerHTML = '<h1>Video</h1><div class="empty" id="vEmpty">Play a song to watch its music video here.</div>';
+  syncVideo();
+}
+$("#vFull").innerHTML = '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+$("#vFull").onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if ($("#vpanel").requestFullscreen) $("#vpanel").requestFullscreen().catch(() => toast("Full screen isn't available here", true));
+  else toast("Full screen isn't available here", true);
+};
+$("#vid").addEventListener("dblclick", () => $("#vFull").click());
+$("#vPrev").innerHTML = I.prev; $("#vNext").innerHTML = I.next; $("#vPlay").innerHTML = I.play;
+$("#vPrev").onclick = () => control("prev");
+$("#vNext").onclick = () => control("next");
+$("#vPlay").onclick = () => control(S.now && S.now.state === "playing" ? "pause" : "play");
+/* In full screen the controls hide when the mouse is still. */
+let vIdle;
+const vWake = () => { const p = $("#vpanel"); p.classList.remove("idle"); clearTimeout(vIdle); if (document.fullscreenElement) vIdle = setTimeout(() => p.classList.add("idle"), 3000); };
+$("#vpanel").addEventListener("mousemove", vWake); $("#vpanel").addEventListener("touchstart", vWake, { passive: true });
+document.addEventListener("fullscreenchange", () => { vWake(); if (!document.fullscreenElement) $("#vpanel").classList.remove("idle"); });
+
 function setVideoOpen(on) {
   V.open = on;
   try { localStorage.setItem("spottube.video", on ? "1" : "0"); } catch { /* private mode */ }
@@ -610,10 +635,20 @@ $("#vSyncP").onclick = () => nudge(0.5);
 
 async function syncVideo() {
   const panel = $("#vpanel"), vid = $("#vid"), c = S.now && S.now.current;
+  const page = onVideoPage();
   $("#bVideo").setAttribute("aria-pressed", V.open);
   $("#bVideo").classList.toggle("on", V.open);
-  panel.hidden = !(V.open && c);
+  panel.classList.toggle("page", page);
+  panel.hidden = !((V.open || page) && c);
+  const e = $("#vEmpty"); if (e) e.hidden = !!c;
   if (panel.hidden || !c) { vid.pause(); return; }
+  const n = S.now, playing = n.state === "playing", dur = c.duration, pos = n.position;
+  $("#vPlay").innerHTML = playing ? I.pause : I.play;
+  $("#vPlay").setAttribute("aria-label", playing ? "Pause" : "Play");
+  $("#vPrev").disabled = !n.can_prev;
+  $("#vNow").textContent = pos != null ? fmt(pos) : "0:00";
+  $("#vEnd").textContent = dur ? fmt(dur) : "0:00";
+  $("#vFill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
   const key = c.id || c.title + c.artist;
   if (V.key === key) return;
   V.key = key; V.vid = null; V.off = loadOff(); showOff();

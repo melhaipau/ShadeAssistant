@@ -28,18 +28,25 @@
       </form>
     </header>
     <div id="view" tabindex="-1"></div>
+    <aside id="vpanel" aria-label="Music video" hidden>
+      <div class="vhead">
+        <span id="vTitle"></span>
+        <span class="vsync" title="Line the video up with the audio"><button id="vSyncM" class="ib" aria-label="Video earlier">&minus;</button><span id="vOff">0.0s</span><button id="vSyncP" class="ib" aria-label="Video later">+</button></span>
+        <button id="vSize" class="ib" aria-label="Bigger" title="Bigger">&#x2922;</button>
+        <button id="vFull" class="ib" aria-label="Full screen" title="Full screen"></button>
+        <button id="vClose" class="ib" aria-label="Close video" title="Close">&times;</button>
+      </div>
+      <video id="vid" muted playsinline preload="auto"></video>
+      <div id="vNone" hidden></div>
+      <div class="vctl">
+        <button id="vPrev" class="ib" aria-label="Previous"></button>
+        <button id="vPlay" class="ib big" aria-label="Play"></button>
+        <button id="vNext" class="ib" aria-label="Next"></button>
+        <span id="vNow">0:00</span><div class="track"><i id="vFill"></i></div><span id="vEnd">0:00</span>
+      </div>
+    </aside>
   </main>
 
-  <aside id="vpanel" aria-label="Music video" hidden>
-    <div class="vhead">
-      <span id="vTitle"></span>
-      <span class="vsync" title="Line the video up with the audio"><button id="vSyncM" class="ib" aria-label="Video earlier">&minus;</button><span id="vOff">0.0s</span><button id="vSyncP" class="ib" aria-label="Video later">+</button></span>
-      <button id="vSize" class="ib" aria-label="Bigger" title="Bigger">&#x2922;</button>
-      <button id="vClose" class="ib" aria-label="Close video" title="Close">&times;</button>
-    </div>
-    <video id="vid" muted playsinline preload="auto"></video>
-    <div id="vNone" hidden></div>
-  </aside>
 
   <footer id="bar" aria-label="Player">
     <div class="np">

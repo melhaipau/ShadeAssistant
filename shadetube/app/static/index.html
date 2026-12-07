@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadeTube</title>
+<style>
+  :root{
+    --bg:#f3f1f7; --panel:#ffffff; --ink:#1b1730; --mute:#6b6585; --line:#e0dcec;
+    --accent:#5b3df5; --accent-ink:#ffffff; --ok:#1f8a5b; --bad:#c2352f;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#14111f; --panel:#1d1930; --ink:#efecfa; --mute:#9a93b8; --line:#2f2a47;
+           --accent:#8b74ff; --accent-ink:#120d2b; --ok:#4cc38a; --bad:#ff7a73; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:16px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif}
+  main{max-width:760px;margin:0 auto;padding:20px 16px 80px}
+  h1{font-size:1.6rem;margin:4px 0 16px;letter-spacing:-.02em}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  input,select,button{font:inherit;color:inherit;border:1px solid var(--line);
+       background:var(--panel);border-radius:10px;padding:10px 12px}
+  input{flex:1 1 240px}
+  select{flex:1 1 180px}
+  button{cursor:pointer;background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:600}
+  button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  ul{list-style:none;margin:0;padding:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  li{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:1px solid var(--line)}
+  li:first-child{border-top:0}
+  img{width:48px;height:48px;border-radius:6px;object-fit:cover;background:var(--line)}
+  .t{flex:1;min-width:0}
+  .t b,.t span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .t span{color:var(--mute);font-size:.9rem}
+  li button{padding:7px 14px}
+  #msg{min-height:1.4em;margin:0 0 10px;color:var(--mute)}
+  #msg.ok{color:var(--ok)} #msg.bad{color:var(--bad)}
+  .empty{padding:28px 16px;color:var(--mute);text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>ShadeTube</h1>
+  <div class="bar">
+    <select id="player" aria-label="Speaker"></select>
+  </div>
+  <form class="bar" id="f">
+    <input id="q" type="search" placeholder="Song, artist or album" autocomplete="off" aria-label="Search">
+    <button>Search</button>
+  </form>
+  <p id="msg" role="status"></p>
+  <ul id="list"><li class="empty">Search for something to play on your speaker.</li></ul>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const msg = (t, c="") => { $("#msg").textContent = t; $("#msg").className = c; };
+const fmt = s => s ? Math.floor(s/60)+":"+String(s%60).padStart(2,"0") : "";
+let results = [];
+
+async function api(path, opts){
+  const r = await fetch("api/"+path, opts);
+  if(!r.ok){ throw new Error((await r.text()).slice(0,200)); }
+  return r.json();
+}
+
+async function loadPlayers(){
+  try{
+    const [ps, health] = await Promise.all([api("players"), api("health")]);
+    const saved = localStorage.getItem("player") || health.default_player;
+    $("#player").innerHTML = ps.map(p =>
+      `<option value="${p.entity_id}" ${p.entity_id===saved?"selected":""}>${p.name}</option>`).join("");
+    if(!ps.length) msg("No media players found in Home Assistant.", "bad");
+    if(!health.base_url) msg("Set base_url in the add-on configuration before playing.", "bad");
+  }catch(e){ msg("Could not load speakers: "+e.message, "bad"); }
+}
+$("#player").addEventListener("change", e => localStorage.setItem("player", e.target.value));
+
+$("#f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("#q").value.trim(); if(!q) return;
+  msg("Searching…");
+  try{
+    results = await api("search?q="+encodeURIComponent(q));
+    $("#list").innerHTML = results.length ? results.map((r,i) => `
+      <li><img src="${r.thumb||""}" alt="" loading="lazy">
+        <div class="t"><b>${esc(r.title)}</b><span>${esc(r.artist)}${r.album?" – "+esc(r.album):""} ${fmt(r.duration)}</span></div>
+        <button data-i="${i}">Play</button></li>`).join("")
+      : '<li class="empty">Nothing found. Try a different spelling.</li>';
+    msg("");
+  }catch(e){ msg("Search failed: "+e.message, "bad"); }
+});
+
+$("#list").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-i]"); if(!b) return;
+  const r = results[+b.dataset.i];
+  try{
+    await api("play", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({entity_id:$("#player").value, video_id:r.id, title:r.title, artist:r.artist, thumb:r.thumb})});
+    msg("Playing “"+r.title+"” on "+$("#player").selectedOptions[0].text, "ok");
+  }catch(e){ msg("Could not play: "+e.message, "bad"); }
+});
+const esc = s => (s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+loadPlayers();
+</script>
+</body>
+</html>

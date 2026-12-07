@@ -1,0 +1,12 @@
+{
+  "domain": "shadetube",
+  "name": "ShadeTube",
+  "version": "0.1.0",
+  "documentation": "https://github.com/YOUR_USER/shadetube-ha",
+  "issue_tracker": "https://github.com/YOUR_USER/shadetube-ha/issues",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["http", "frontend", "media_player"],
+  "requirements": [],
+  "iot_class": "local_polling"
+}

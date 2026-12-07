@@ -1,0 +1,7 @@
+search:
+  fields:
+    query:
+      required: true
+      example: "Daft Punk Get Lucky"
+      selector:
+        text:

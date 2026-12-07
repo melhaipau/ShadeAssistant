@@ -4,6 +4,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmt = (s) => (s || s === 0) ? Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0") : "";
 
 const I = {
+  video: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M16 10.5l5-3v9l-5-3z"/></svg>',
   heartO: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 20.5l-1.4-1.3C5.9 14.9 3 12.3 3 9.1 3 6.5 5 4.5 7.5 4.5c1.7 0 3.4.9 4.5 2.3 1.1-1.4 2.8-2.3 4.5-2.3C19 4.5 21 6.5 21 9.1c0 3.2-2.9 5.8-7.6 10.1z"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/></svg>',
   clock: '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z"/></svg>',
@@ -484,6 +485,7 @@ $("#vol").oninput = (e) => { clearTimeout(volTimer); volTimer = setTimeout(() =>
 let lastArt = "";
 function paintBar() {
   const n = S.now, c = n && n.current;
+  syncVideo();
   syncBarHeart();
   $("#npTitle").textContent = c ? c.title : "Nothing playing";
   const next = n && n.queue && n.queue[0];
@@ -534,7 +536,7 @@ let polling = false;
 async function pollNow(force = false) {
   if (!S.player || (polling && !force)) return;
   polling = true;
-  try { S.now = await api("now?entity_id=" + encodeURIComponent(S.player)); paintBar(); }
+  try { S.now = await api("now?entity_id=" + encodeURIComponent(S.player)); S.nowAt = Date.now(); paintBar(); }
   catch { /* transient */ }
   finally { polling = false; }
 }
@@ -586,3 +588,62 @@ document.addEventListener("scroll", (e) => { const w = e.target.closest && e.tar
 new MutationObserver(() => document.querySelectorAll(".shelfwrap").forEach(shelfArrows)).observe($("#view"), { childList: true, subtree: true });
 window.addEventListener("resize", () => document.querySelectorAll(".shelfwrap").forEach(shelfArrows));
 $("#q").addEventListener("focus", () => { if (!$("#q").value && !(location.hash || "").startsWith("#/search") && history().length) location.hash = "#/search/"; });
+
+/* ───────── Music video: shown muted here while the sound plays on the speaker ───────── */
+const V = { open: (() => { try { return localStorage.getItem("spottube.video") === "1"; } catch { return false; } })(), key: null, vid: null, big: false, off: 0 };
+$("#bVideo").innerHTML = I.video;
+const offKey = () => "spottube.voff." + V.key;
+const loadOff = () => { try { return parseFloat(localStorage.getItem(offKey())) || 0; } catch { return 0; } };
+const showOff = () => { $("#vOff").textContent = (V.off >= 0 ? "+" : "") + V.off.toFixed(1) + "s"; };
+
+function setVideoOpen(on) {
+  V.open = on;
+  try { localStorage.setItem("spottube.video", on ? "1" : "0"); } catch { /* private mode */ }
+  syncVideo();
+}
+$("#bVideo").onclick = () => setVideoOpen(!V.open);
+$("#vClose").onclick = () => setVideoOpen(false);
+$("#vSize").onclick = () => { V.big = !V.big; $("#vpanel").classList.toggle("big", V.big); };
+const nudge = (d) => { V.off = Math.round((V.off + d) * 10) / 10; try { localStorage.setItem(offKey(), V.off); } catch { /* ignore */ } showOff(); videoTick(true); };
+$("#vSyncM").onclick = () => nudge(-0.5);
+$("#vSyncP").onclick = () => nudge(0.5);
+
+async function syncVideo() {
+  const panel = $("#vpanel"), vid = $("#vid"), c = S.now && S.now.current;
+  $("#bVideo").setAttribute("aria-pressed", V.open);
+  $("#bVideo").classList.toggle("on", V.open);
+  panel.hidden = !(V.open && c);
+  if (panel.hidden || !c) { vid.pause(); return; }
+  const key = c.id || c.title + c.artist;
+  if (V.key === key) return;
+  V.key = key; V.vid = null; V.off = loadOff(); showOff();
+  $("#vTitle").textContent = c.title + " · " + c.artist;
+  vid.removeAttribute("src"); vid.load();
+  $("#vNone").hidden = false; $("#vNone").textContent = "Looking for the music video…";
+  vid.hidden = true;
+  try {
+    const q = new URLSearchParams({ id: c.id, title: c.title, artist: c.artist });
+    if (c.duration) q.set("duration", c.duration);
+    const info = await api("video/info?" + q);
+    if (V.key !== key) return;
+    if (!info.video_id) { $("#vNone").textContent = "No music video found for this song."; return; }
+    V.vid = info.video_id;
+    $("#vNone").hidden = true; vid.hidden = false;
+    vid.src = new URL("api/video/" + info.video_id, document.baseURI).href;
+    videoTick(true);
+  } catch (e) { if (V.key === key) $("#vNone").textContent = "Couldn't load the video (" + e.message + ")."; }
+}
+
+/* Keeps the picture on the speaker's position (the add-on polls it every 2 s; we run it forward between polls). */
+function videoTick(force) {
+  const vid = $("#vid"), n = S.now;
+  if (!V.open || !V.vid || !n || !n.current || vid.readyState < 1) return;
+  const playing = n.state === "playing";
+  const pos = (n.position || 0) + (playing ? (Date.now() - (S.nowAt || Date.now())) / 1000 : 0) + V.off;
+  const target = Math.max(0, pos);
+  if (Math.abs(vid.currentTime - target) > (playing ? 1.2 : 0.3) || force) vid.currentTime = target;
+  if (playing && vid.paused) vid.play().catch(() => {});
+  else if (!playing && !vid.paused) vid.pause();
+}
+setInterval(() => videoTick(false), 700);
+$("#vid").addEventListener("loadedmetadata", () => videoTick(true));

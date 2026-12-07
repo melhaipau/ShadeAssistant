@@ -43,9 +43,13 @@ _match_cache: dict[str, str] = {}
 
 
 # ───────────────────────── YouTube audio ─────────────────────────
-def _resolve(video_id: str) -> dict:
+VIDEO_FORMAT = ("bestvideo[height<=720][vcodec^=avc1]/bestvideo[height<=720][ext=mp4]/"
+                "bestvideo[height<=720]/best[height<=720]/best")
+
+
+def _resolve(video_id: str, video: bool = False) -> dict:
     opts = {
-        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "format": VIDEO_FORMAT if video else "bestaudio[ext=m4a]/bestaudio/best",
         "quiet": True,
         "noplaylist": True,
         "skip_download": True,
@@ -58,20 +62,21 @@ def _resolve(video_id: str) -> dict:
     return {"url": info["url"], "headers": headers, "at": time.time()}
 
 
-async def get_stream(video_id: str) -> dict:
-    hit = _cache.get(video_id)
+async def get_stream(video_id: str, video: bool = False) -> dict:
+    key = ("v:" if video else "") + video_id
+    hit = _cache.get(key)
     if hit and time.time() - hit["at"] < CACHE_TTL:
         return hit
-    lock = _locks.setdefault(video_id, asyncio.Lock())
+    lock = _locks.setdefault(key, asyncio.Lock())
     async with lock:
-        hit = _cache.get(video_id)
+        hit = _cache.get(key)
         if hit and time.time() - hit["at"] < CACHE_TTL:
             return hit
         try:
-            _cache[video_id] = await asyncio.to_thread(_resolve, video_id)
+            _cache[key] = await asyncio.to_thread(_resolve, video_id, video)
         except Exception as err:
-            raise HTTPException(502, f"Could not resolve audio: {err}") from err
-        return _cache[video_id]
+            raise HTTPException(502, f"Could not resolve {'video' if video else 'audio'}: {err}") from err
+        return _cache[key]
 
 
 def _match(artist: str, title: str, duration: int | None) -> str | None:
@@ -329,12 +334,12 @@ async def ytm_album(bid: str):
     return {"name": a.get("title"), "owner": owner, "year": a.get("year"), "image": img, "tracks": tracks}
 
 
-@app.api_route("/api/audio/{video_id}", methods=["GET", "HEAD"])
-async def audio(video_id: str, request: Request):
+async def proxy_stream(video_id: str, request: Request, video: bool = False):
     if not ID_RE.match(video_id):
         raise HTTPException(400, "Bad video id")
+    key = ("v:" if video else "") + video_id
     for attempt in (1, 2):
-        s = await get_stream(video_id)
+        s = await get_stream(video_id, video)
         headers = dict(s["headers"])
         if "range" in request.headers:
             headers["Range"] = request.headers["range"]
@@ -344,7 +349,7 @@ async def audio(video_id: str, request: Request):
             break
         await r.aclose()
         await client.aclose()
-        _cache.pop(video_id, None)
+        _cache.pop(key, None)
         if attempt == 2:
             raise HTTPException(502, f"Upstream returned {r.status_code}")
     keep = ("content-type", "content-length", "content-range", "accept-ranges")
@@ -359,6 +364,57 @@ async def audio(video_id: str, request: Request):
             await client.aclose()
 
     return StreamingResponse(body(), status_code=r.status_code, headers=out)
+
+
+@app.api_route("/api/audio/{video_id}", methods=["GET", "HEAD"])
+async def audio(video_id: str, request: Request):
+    return await proxy_stream(video_id, request)
+
+
+# ───────────────────────── Music video (shown muted in the web UI, in step with the speaker) ─────────────────────────
+_video_cache: dict[str, dict] = {}
+
+
+def _find_video(video_id: str, title: str, artist: str, duration: int | None) -> dict:
+    """The official music video for a song: YouTube Music's own 'counterpart' first, then a search."""
+    def pack(vid, how, d=None):
+        return {"video_id": vid, "how": how, "duration": d}
+    try:
+        w = ytm.get_watch_playlist(videoId=video_id, limit=1)
+        t = (w.get("tracks") or [{}])[0]
+        if t.get("videoType") in ("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"):
+            return pack(video_id, "own")  # the song already is a video
+        cp = t.get("counterpart") or {}
+        if cp.get("videoId"):
+            return pack(cp["videoId"], "counterpart")
+    except Exception:
+        pass
+    try:
+        want = re.sub(r"[^\w]+", "", title.lower())
+        for r in ytm.search(f"{artist} {title}".strip(), filter="videos", limit=8):
+            if not r.get("videoId"):
+                continue
+            d = r.get("duration_seconds")
+            name = re.sub(r"[^\w]+", "", (r.get("title") or "").lower())
+            if want and want in name and (not (d and duration) or abs(d - duration) <= 20):
+                return pack(r["videoId"], "search", d)
+    except Exception:
+        pass
+    return pack(None, "none")
+
+
+@app.get("/api/video/info")
+async def video_info(id: str, title: str = "", artist: str = "", duration: int | None = None):
+    if not ID_RE.match(id):
+        raise HTTPException(400, "Bad video id")
+    if id not in _video_cache:
+        _video_cache[id] = await asyncio.to_thread(_find_video, id, title, artist, duration)
+    return _video_cache[id]
+
+
+@app.api_route("/api/video/{video_id}", methods=["GET", "HEAD"])
+async def video_stream(video_id: str, request: Request):
+    return await proxy_stream(video_id, request, video=True)
 
 
 # ───────────────────────── Playback API ─────────────────────────

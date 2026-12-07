@@ -162,3 +162,19 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 .btn svg{width:16px;height:16px;vertical-align:-3px;margin-right:4px}
 #bLike[hidden]{display:none}
 .np .like{flex:none}
+
+#vpanel{position:fixed;right:16px;bottom:96px;z-index:20;width:380px;max-width:calc(100vw - 32px);background:#000;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.6)}
+#vpanel.big{width:min(900px,calc(100vw - 280px))}
+#vpanel[hidden]{display:none}
+#vpanel video{display:block;width:100%;aspect-ratio:16/9;background:#000}
+#vpanel video[hidden]{display:none}
+.vhead{display:flex;align-items:center;gap:4px;padding:4px 6px 4px 12px;background:var(--s2)}
+.vhead #vTitle{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:.9rem}
+.vsync{display:flex;align-items:center;font-size:.8rem;color:var(--mute)}
+.vsync .ib{width:28px;height:28px}
+.vsync span{min-width:3.2em;text-align:center}
+.vhead .ib{width:32px;height:32px}
+#vNone{aspect-ratio:16/9;display:grid;place-items:center;padding:16px;text-align:center;color:var(--mute);font-size:.9rem}
+#vNone[hidden]{display:none}
+#bVideo.on{color:var(--accent)}
+@media (max-width:760px){#vpanel,#vpanel.big{right:8px;left:8px;width:auto;bottom:128px}}

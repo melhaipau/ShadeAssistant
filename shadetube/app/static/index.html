@@ -30,6 +30,17 @@
     <div id="view" tabindex="-1"></div>
   </main>
 
+  <aside id="vpanel" aria-label="Music video" hidden>
+    <div class="vhead">
+      <span id="vTitle"></span>
+      <span class="vsync" title="Line the video up with the audio"><button id="vSyncM" class="ib" aria-label="Video earlier">&minus;</button><span id="vOff">0.0s</span><button id="vSyncP" class="ib" aria-label="Video later">+</button></span>
+      <button id="vSize" class="ib" aria-label="Bigger" title="Bigger">&#x2922;</button>
+      <button id="vClose" class="ib" aria-label="Close video" title="Close">&times;</button>
+    </div>
+    <video id="vid" muted playsinline preload="auto"></video>
+    <div id="vNone" hidden></div>
+  </aside>
+
   <footer id="bar" aria-label="Player">
     <div class="np">
       <img id="npArt" alt="" hidden>
@@ -47,6 +58,7 @@
     <div class="right">
       <select id="player" aria-label="Speaker"></select>
       <label class="vol"><span class="sr">Volume</span><input id="vol" type="range" min="0" max="100" value="40"></label>
+      <button id="bVideo" class="ib" aria-label="Music video" title="Music video" aria-pressed="false"></button>
       <a id="bQueue" class="ib" href="#/queue" aria-label="Queue" title="Queue"></a>
     </div>
   </footer>

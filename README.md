@@ -71,3 +71,11 @@ Each song row has a heart (and the player bar has one for what's playing): it ad
 and removes it again. Album pages have an **Add to library** button that saves the album to your Spotify library. Both sync to
 your other Spotify apps. Songs and albums from YouTube Music search are matched to Spotify by title and artist; if no
 confident match is found you'll get a message instead of a wrong song being liked. The play / add-to-queue buttons sit on the left of each row.
+
+## Music video
+
+The video button in the player bar opens a small panel with the song's official music video. The sound still plays on your
+speaker; the video is silent and the page keeps it on the speaker's position. The add-on finds the video through YouTube Music
+(the song's linked video, else a search) and streams it from YouTube through the add-on at up to 720p. Music videos often have
+an intro the audio version lacks, so there are **− / +** buttons to nudge the video by half a second; the offset is remembered per song
+in that browser. Songs without a music video show "No music video found". The video plays in the web UI only, not on the speaker.

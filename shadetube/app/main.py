@@ -2,6 +2,7 @@
 a per-speaker queue, and an audio proxy for Home Assistant media players."""
 import asyncio
 import functools
+import json
 import os
 import random
 import re
@@ -31,6 +32,7 @@ SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 HA_API = "http://supervisor/core/api"
 DATA_DIR = "/data" if os.path.isdir("/data") else "/tmp"
 SP_FILE = os.path.join(DATA_DIR, "spotify_web.json")
+QUEUE_FILE = os.path.join(DATA_DIR, "queues.json")
 CACHE_TTL = 3600
 ID_RE = re.compile(r"^[\w-]{11}$")
 
@@ -141,6 +143,28 @@ class Room:
 rooms: dict[str, Room] = {}
 
 
+def save_rooms() -> None:
+    """Keep queues across restarts (what is playing is not resumed, only the lists)."""
+    try:
+        data = {e: {"queue": r.queue, "history": r.history[-20:], "current": r.current} for e, r in rooms.items()}
+        with open(QUEUE_FILE, "w") as f:
+            json.dump(data, f)
+    except OSError:
+        pass
+
+
+def load_rooms() -> None:
+    try:
+        with open(QUEUE_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    for e, d in data.items():
+        r = Room()
+        r.queue, r.history, r.current = d.get("queue", []), d.get("history", []), d.get("current")
+        rooms[e] = r
+
+
 def room_for(entity_id: str) -> Room:
     return rooms.setdefault(entity_id, Room())
 
@@ -219,6 +243,7 @@ async def watcher() -> None:
                     ended = room.last_pos >= dur - 12 if dur else time.monotonic() - room.started > 30
                     if ended:
                         await advance(entity_id, room)
+                        save_rooms()
                 room.last_state = state
             except Exception:
                 continue
@@ -226,6 +251,7 @@ async def watcher() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    load_rooms()
     task = asyncio.create_task(watcher())
     yield
     task.cancel()
@@ -343,6 +369,7 @@ async def play(req: PlayReq):
             room.history.append(room.current)
         room.queue = tracks[1:]
         await start_track(req.entity_id, room, tracks[0])
+    save_rooms()
     return {"ok": True, "queued": len(room.queue)}
 
 
@@ -375,6 +402,7 @@ async def control(req: ControlReq):
         room.queue = []
     else:
         raise HTTPException(400, "Unknown action")
+    save_rooms()
     return {"ok": True}
 
 
@@ -388,10 +416,40 @@ async def now(entity_id: str):
         "volume": a.get("volume_level"),
         "position": _position(st),
         "current": room.current if room else None,
-        "queue": (room.queue[:50] if room else []),
+        "queue": (room.queue[:100] if room else []),
         "queue_total": len(room.queue) if room else 0,
         "can_prev": bool(room and room.history),
     }
+
+
+class QueueOp(BaseModel):
+    entity_id: str
+    index: int
+
+
+@app.post("/api/queue/remove")
+async def queue_remove(req: QueueOp):
+    room = room_for(req.entity_id)
+    if not 0 <= req.index < len(room.queue):
+        raise HTTPException(404, "That song is no longer in the queue")
+    room.queue.pop(req.index)
+    save_rooms()
+    return {"ok": True}
+
+
+@app.post("/api/queue/jump")
+async def queue_jump(req: QueueOp):
+    """Play a queued song now; the songs before it count as played."""
+    room = room_for(req.entity_id)
+    if not 0 <= req.index < len(room.queue):
+        raise HTTPException(404, "That song is no longer in the queue")
+    skipped, room.queue = room.queue[:req.index], room.queue[req.index:]
+    if room.current:
+        room.history.append(room.current)
+    room.history.extend(skipped)
+    await start_track(req.entity_id, room, room.queue.pop(0))
+    save_rooms()
+    return {"ok": True}
 
 
 # ───────────────────────── Spotify (web-player channel, sp_dc cookie) ─────────────────────────
@@ -441,6 +499,26 @@ async def sp_login(req: LoginReq):
 async def sp_logout():
     sp.logout()
     return {"ok": True}
+
+
+_tz_cache = {"v": ""}
+
+
+async def ha_timezone() -> str:
+    if not _tz_cache["v"]:
+        try:
+            async with httpx.AsyncClient(timeout=10) as c:
+                r = await c.get(f"{HA_API}/config", headers=_ha_headers())
+            _tz_cache["v"] = r.json().get("time_zone") or "UTC"
+        except Exception:
+            return "UTC"
+    return _tz_cache["v"]
+
+
+@app.get("/api/spotify/home")
+@sp_guard
+async def sp_home():
+    return await sp.home(await ha_timezone())
 
 
 @app.get("/api/spotify/playlists")

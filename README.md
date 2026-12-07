@@ -34,8 +34,15 @@ Notes: this isn't an official Spotify feature and breaks Spotify's terms; it can
 account, stored in the app's private `/data` folder. Changing your Spotify password signs it out.
 The signing secret is read at runtime from the ShadeTube author's published list, with a built-in fallback.
 Playlist track counts aren't shown (the library list doesn't include them).
+The Home page shows your Spotify home shelves (Made For You, Daily Mixes, Recently played...) when Spotify returns them,
+and falls back to your library when it doesn't.
 
 Tests for the Spotify client run offline: `python3 tests/test_spotify_web.py`.
+
+## Queue
+Press **+** on a song to queue it, or Play on a song inside an album, playlist or Liked Songs to queue the rest after it.
+The **Queue** page (sidebar, or the queue button in the player bar) shows what's playing and what's next, with remove, play now
+and clear. The player bar shows the next song and a count. Queues are per speaker and survive an app restart (playback is not resumed).
 
 ## Use from automations
 ```yaml

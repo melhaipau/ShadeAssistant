@@ -11,6 +11,7 @@ The sp_dc cookie is a login for your account: it is stored only in the app's pri
 import asyncio
 import hashlib
 import hmac
+import html as html_lib
 import json
 import os
 import re
@@ -37,6 +38,7 @@ BUILTIN_HASHES = {
     "fetchPlaylist": "243c0ba2736f16da721e3a227004bbcdb8df6c846f198bd478172e00aa1faf42",
     "fetchLibraryTracks": "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240",
     "getAlbum": "6a74b456cd1735c9193d9e8ec8cc5184cad7ce13572210315229db3975964361",
+    "home": "76243c78b0e20ecdbe41b794dec8cbe73f75e585b0a7201b8d2e84578412847a",
 }
 HEAL_INTERVAL = 600  # seconds between web-player scans for the same operation
 
@@ -152,6 +154,73 @@ def parse_track(d: dict | None, album_name: str | None = None, album_img: str | 
 
 def last_segment(uri: str) -> str:
     return uri.rsplit(":", 1)[-1]
+
+
+def plain_text(markup: str) -> str:
+    """Playlist descriptions carry HTML; cards want one plain line."""
+    return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]*>", "", markup or ""))).strip()
+
+
+def label_text(j) -> str:
+    """{transformedLabel | text | translatedBaseText} or a plain string. A template-only text ("Made For {0}") is useless."""
+    if isinstance(j, str):
+        return j
+    if not isinstance(j, dict):
+        return ""
+    s = j.get("transformedLabel") or j.get("text") or ""
+    if not s:
+        s = j.get("translatedBaseText") or ""
+        if "{" in s:
+            s = ""
+    return s
+
+
+def is_liked_uri(uri: str) -> bool:
+    # Liked Songs shows up in the home feed as an untyped "spotify:user:<name|@>:collection" entry.
+    return uri == "spotify:collection:tracks" or (uri.startswith("spotify:user:") and uri.endswith(":collection"))
+
+
+def home_card(item: dict) -> dict | None:
+    """One shelf item -> a playlist/album card. Podcasts, episodes, artists, tracks etc. are skipped."""
+    content = item.get("content") or {}
+    d = content.get("data")
+    uri = item.get("uri") or content.get("uri") or ""
+    if is_liked_uri(uri) or (isinstance(d, dict) and is_liked_uri(d.get("uri") or "")):
+        img = pick_image((((d or {}).get("image")) or {}).get("sources"))
+        return {"kind": "liked", "id": "liked", "title": "Liked Songs", "subtitle": "Playlist", "image": img}
+    if not isinstance(d, dict):
+        return None
+    tn = d.get("__typename") or (content.get("__typename") or "").replace("ResponseWrapper", "")
+    uri = d.get("uri") or uri
+    if not uri.startswith("spotify:") or not d.get("name"):
+        return None
+    if tn == "Playlist":
+        srcs = (((d.get("images") or {}).get("items") or [{}])[0]).get("sources")
+        owner = ((d.get("ownerV2") or {}).get("data") or {}).get("name")
+        return {"kind": "playlist", "id": last_segment(uri), "title": d["name"],
+                "subtitle": plain_text(d.get("description") or "") or owner or "Playlist", "image": pick_image(srcs)}
+    if tn == "Album":
+        return {"kind": "album", "id": last_segment(uri), "title": d["name"], "subtitle": _artists(d.get("artists")),
+                "image": pick_image((d.get("coverArt") or {}).get("sources"))}
+    return None
+
+
+def parse_home(data: dict) -> list[dict]:
+    sections = ((((data.get("home") or {}).get("sectionContainer") or {}).get("sections") or {}).get("items")) or []
+    out = []
+    for sec in sections:
+        title = label_text((sec.get("data") or {}).get("title"))
+        if not title:
+            continue  # the untitled "shorts" grid only repeats other shelves
+        items, seen = [], set()
+        for it in ((sec.get("sectionItems") or {}).get("items")) or []:
+            card = home_card(it)
+            if card and (card["kind"], card["id"]) not in seen:
+                seen.add((card["kind"], card["id"]))
+                items.append(card)
+        if items:
+            out.append({"title": title, "items": items})
+    return out
 
 
 def library_variables(kind: str, offset: int = 0, flatten: bool = False) -> dict:
@@ -343,7 +412,7 @@ class SpotifyWeb:
             return ""
 
     # --- Pathfinder ---
-    async def query(self, op: str, variables: dict) -> dict:
+    async def query(self, op: str, variables: dict, accept_language: str | None = None) -> dict:
         token = await self.ensure_token()
         h = self.hashes.get(op, "")
         if not h:
@@ -354,6 +423,8 @@ class SpotifyWeb:
                     "extensions": {"persistedQuery": {"version": 1, "sha256Hash": h}}}
             headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json",
                        "User-Agent": UA, "App-Platform": "WebPlayer", "Cookie": f"sp_dc={self.sp_dc};"}
+            if accept_language:
+                headers["Accept-Language"] = accept_language
             async with httpx.AsyncClient(timeout=30) as c:
                 r = await c.post(PATHFINDER, json=body, headers=headers)
             if r.status_code == 401 and not renewed:
@@ -501,3 +572,11 @@ class SpotifyWeb:
             if not items or offset >= (tv2.get("totalCount") or 0):
                 break
         return {**meta, "tracks": tracks}
+
+    async def home(self, time_zone: str = "UTC") -> list[dict]:
+        """The personalised home feed (Made For You, Jump back in, Recently played, Daily Mixes...)."""
+        data = await self.query("home", {
+            "homeEndUserIntegration": "INTEGRATION_WEB_PLAYER", "timeZone": time_zone, "sp_t": "", "facet": "",
+            "sectionItemsLimit": 10, "includeEpisodeContentRatingsV2": False,
+        }, accept_language="en,en;q=0.8")
+        return parse_home(data)

@@ -85,15 +85,6 @@ h2{font-size:1.15rem;letter-spacing:-.01em;margin:26px 0 12px;font-weight:650}
 select{background:var(--s2);border:1px solid var(--line);border-radius:999px;padding:8px 12px;max-width:190px;min-width:0}
 .vol input{width:96px;accent-color:var(--accent)}
 
-#drawer{position:fixed;right:0;top:0;bottom:var(--bar);width:min(360px,100%);background:var(--s1);border-left:1px solid var(--line);z-index:7;overflow:auto;padding:18px}
-#drawer[hidden]{display:none}
-.dh{display:flex;justify-content:space-between;align-items:center}
-.dh h2{margin:0}
-.qrow{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
-.qrow img{width:38px;height:38px;border-radius:5px;object-fit:cover}
-.qrow div{min-width:0}.qrow b,.qrow span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.qrow span{color:var(--mute);font-size:.85rem}
-
 .note{border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;max-width:640px;background:var(--s1)}
 .note.err{border-color:var(--bad);color:var(--bad)}
 .steps{margin:10px 0 0;padding-left:20px;max-width:640px}
@@ -126,3 +117,14 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
   .hero .cover{width:132px}.hero h1{font-size:1.7rem}
 }
 @media (prefers-reduced-motion:reduce){.track i,#toast{transition:none}}
+
+.ib{position:relative}
+.badge{position:absolute;top:2px;right:0;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--accent-ink);
+  font:700 .7rem/17px "Bricolage Grotesque",system-ui,sans-serif;font-style:normal;text-align:center}
+#nav a .count{margin-left:auto;font-style:normal;font-size:.8rem;background:var(--s3);color:var(--ink);border-radius:9px;padding:0 7px;line-height:20px}
+.shelf{display:grid;grid-auto-flow:column;grid-auto-columns:158px;gap:16px;overflow-x:auto;padding-bottom:10px;scroll-snap-type:x proximity}
+.shelf .tile{scroll-snap-align:start}
+.shelf .tile span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.qhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.row.now{background:var(--s2)}
+.row.now .t b{color:var(--accent)}

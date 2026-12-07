@@ -15,6 +15,7 @@ const I = {
   list: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h10"/></svg>',
   disc: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg>',
   heart: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 20.5l-1.4-1.3C5.9 14.9 3 12.3 3 9.1 3 6.5 5 4.5 7.5 4.5c1.7 0 3.4.9 4.5 2.3 1.1-1.4 2.8-2.3 4.5-2.3C19 4.5 21 6.5 21 9.1c0 3.2-2.9 5.8-7.6 10.1z"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>',
   link: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg>',
 };
 
@@ -92,6 +93,9 @@ document.addEventListener("click", (e) => {
   else if (act === "shuffleall") sendPlay(S.tracks, "play", true);
   else if (act === "more") loadMoreLiked();
   else if (act === "login") spLogin();
+  else if (act === "qjump") queueOp("queue/jump", i);
+  else if (act === "qremove") queueOp("queue/remove", i);
+  else if (act === "qclear") control("clear");
   else if (act === "logout") spLogout();
 });
 
@@ -101,12 +105,13 @@ const NAV = [
   ["#/playlists", "Playlists", I.list],
   ["#/albums", "Albums", I.disc],
   ["#/liked", "Liked songs", I.heart],
+  ["#/queue", "Queue", I.queue],
   ["#/connect", "Spotify", I.link],
 ];
 
 function renderNav(route) {
   $("#nav").innerHTML = NAV.map(([h, label, icon]) =>
-    `<a href="${h}" ${route.startsWith(h) ? 'aria-current="page"' : ""}>${icon}<span>${label}</span></a>`).join("");
+    `<a href="${h}" ${route.startsWith(h) ? 'aria-current="page"' : ""}>${icon}<span>${label}</span>${h === "#/queue" && S.now && S.now.queue_total ? `<em class="count">${S.now.queue_total}</em>` : ""}</a>`).join("");
   $("#spot").innerHTML = S.sp.connected
     ? `<b>Spotify connected</b>${esc(S.sp.name)}`
     : `<b>Spotify</b>Connect to see your playlists and albums.`;
@@ -126,6 +131,7 @@ async function route() {
     else if (name === "liked") await viewLiked();
     else if (name === "playlist") await viewDetail("playlist", arg);
     else if (name === "album") await viewDetail("album", arg);
+    else if (name === "queue") paintQueue();
     else if (name === "connect") viewConnect();
     else await viewHome();
   } catch (e) {
@@ -156,18 +162,37 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
+const HOME_TTL = 5 * 60 * 1000;
+const feedCard = (c) => {
+  const liked = c.kind === "liked";
+  const href = liked ? "#/liked" : `#/${esc(c.kind)}/${esc(c.id)}`;
+  const cv = liked ? `<div class="cover">${I.heart.replace("<svg", '<svg width="56" height="56"')}</div>` : cover(c.image, c.kind === "album" ? I.disc : I.list);
+  return `<a class="tile ${liked ? "liked" : ""}" href="${href}">${cv}<b>${esc(c.title)}</b><span>${esc(c.subtitle)}</span></a>`;
+};
+
 async function viewHome() {
   let html = `<h1>${greeting()}</h1>`;
   if (!S.sp.connected) {
     html += `<div class="note"><b>Search above to play anything from YouTube Music.</b>
-      <p class="muted">Want your own playlists and albums here too? Connect Spotify.</p>
+      <p class="muted">Want your own playlists and albums here too? Connect Spotify. A free account works.</p>
       <a class="btn pri" href="#/connect">Set up Spotify</a></div>`;
+    $("#view").innerHTML = html;
+    return;
+  }
+  let shelves = null, warn = "";
+  try {
+    if (!S.home || Date.now() - S.homeAt > HOME_TTL) { S.home = await api("spotify/home"); S.homeAt = Date.now(); }
+    shelves = S.home;
+  } catch (e) { warn = e.message; }
+  if (shelves && shelves.length) {
+    html += shelves.map((s) => `<h2>${esc(s.title)}</h2><div class="shelf">${s.items.map(feedCard).join("")}</div>`).join("");
   } else {
     const lib = await library();
     html += `<div class="grid">
-      <a class="tile liked" href="#/liked">${`<div class="cover">${I.heart.replace("<svg", '<svg width="56" height="56"')}</div>`}<b>Liked songs</b><span>Everything you've saved</span></a>
+      <a class="tile liked" href="#/liked"><div class="cover">${I.heart.replace("<svg", '<svg width="56" height="56"')}</div><b>Liked songs</b><span>Everything you've saved</span></a>
       ${lib.playlists.slice(0, 5).map(plTile).join("")}</div>`;
     if (lib.albums.length) html += `<h2>Your albums</h2><div class="grid">${lib.albums.slice(0, 12).map(alTile).join("")}</div>`;
+    if (warn) html += `<p class="muted">Your Spotify home feed isn't available right now (${esc(warn)}).</p>`;
   }
   $("#view").innerHTML = html;
 }
@@ -256,6 +281,36 @@ async function spLogout() {
   await post("spotify/logout", {}); S.library = null; await refreshStatus(); toast("Disconnected"); route();
 }
 
+/* ───────── queue ───────── */
+async function queueOp(path, index) {
+  if (!S.player) return;
+  try { await post(path, { entity_id: S.player, index }); await pollNow(true); }
+  catch (e) { toast(e.message, true); pollNow(true); }
+}
+
+function queueRow(t, i, now = false) {
+  const acts = now ? "" : `<button class="ib" data-act="qremove" data-i="${i}" aria-label="Remove ${esc(t.title)} from the queue" title="Remove">${I.close}</button>
+      <button class="ib" data-act="qjump" data-i="${i}" aria-label="Play ${esc(t.title)} now" title="Play now">${I.play}</button>`;
+  return `<div class="row ${now ? "now" : ""}">
+      ${t.thumb ? `<img src="${esc(t.thumb)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
+      <div class="t"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
+      <div class="al">${esc(t.album || "")}</div><div class="du">${fmt(t.duration)}</div><div class="ra">${acts}</div></div>`;
+}
+
+function paintQueue() {
+  const n = S.now, cur = n && n.current, q = (n && n.queue) || [], total = (n && n.queue_total) || 0;
+  S.queueSig = queueSig();
+  let html = "<h1>Queue</h1>";
+  if (!S.player) html += '<div class="note">Pick a speaker in the player bar first.</div>';
+  html += "<h2>Now playing</h2>";
+  html += cur ? `<div class="rows">${queueRow(cur, 0, true)}</div>` : '<p class="muted">Nothing playing.</p>';
+  html += `<div class="qhead"><h2>Up next${total ? ` <span class="muted">· ${total} song${total === 1 ? "" : "s"}</span>` : ""}</h2>${total ? '<button class="link" data-act="qclear">Clear queue</button>' : ""}</div>`;
+  html += q.length ? `<div class="rows">${q.map((t, i) => queueRow(t, i)).join("")}</div>${total > q.length ? `<p class="muted">and ${total - q.length} more</p>` : ""}`
+    : '<p class="muted">Nothing queued. Use + on any song, or press Play on an album or playlist to queue the rest of it.</p>';
+  $("#view").innerHTML = html;
+}
+const queueSig = () => { const n = S.now; return JSON.stringify([n && n.current && n.current.title, n && n.queue_total, n && n.queue.map((t) => t.title + "|" + t.artist)]); };
+
 /* ───────── player bar ───────── */
 $("#bPrev").innerHTML = I.prev;
 $("#bNext").innerHTML = I.next;
@@ -270,20 +325,16 @@ async function control(action, value) {
 $("#bPrev").onclick = () => control("prev");
 $("#bNext").onclick = () => control("next");
 $("#bPlay").onclick = () => control(S.now && S.now.state === "playing" ? "pause" : "play");
-$("#qClear").onclick = () => control("clear");
 let volTimer;
 $("#vol").oninput = (e) => { clearTimeout(volTimer); volTimer = setTimeout(() => control("volume", e.target.value / 100), 150); };
-$("#bQueue").onclick = () => {
-  const d = $("#drawer"), open = d.hidden;
-  d.hidden = !open;
-  $("#bQueue").setAttribute("aria-expanded", String(open));
-};
-
 let lastArt = "";
 function paintBar() {
   const n = S.now, c = n && n.current;
   $("#npTitle").textContent = c ? c.title : "Nothing playing";
-  $("#npArtist").textContent = c ? c.artist : S.player ? "Search or open your library to play" : "Pick a speaker, then play something";
+  const next = n && n.queue && n.queue[0];
+  $("#npArtist").textContent = c ? c.artist + (next ? " · Next: " + next.title : "") : S.player ? "Search or open your library to play" : "Pick a speaker, then play something";
+  const qn = (n && n.queue_total) || 0;
+  $("#bQueue").innerHTML = I.queue + (qn ? `<i class="badge">${qn > 99 ? "99+" : qn}</i>` : "");
   const art = $("#npArt");
   if (c && c.thumb) { if (art.getAttribute("src") !== c.thumb) art.src = c.thumb; art.hidden = false; } else art.hidden = true;
   const playing = n && n.state === "playing";
@@ -295,10 +346,8 @@ function paintBar() {
   $("#fill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
   if (n && n.volume != null && document.activeElement !== $("#vol")) $("#vol").value = Math.round(n.volume * 100);
   if ((c && c.thumb || "") !== lastArt) { lastArt = (c && c.thumb) || ""; tint(lastArt); }
-  $("#qList").innerHTML = n && n.queue.length
-    ? n.queue.map((t) => `<div class="qrow">${t.thumb ? `<img src="${esc(t.thumb)}" alt="">` : ""}<div><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div></div>`).join("")
-      + (n.queue_total > n.queue.length ? `<p class="muted">and ${n.queue_total - n.queue.length} more</p>` : "")
-    : '<p class="muted">The queue is empty. Use + on any song to add it.</p>';
+  const sig = queueSig();
+  if (sig !== S.navSig) { S.navSig = sig; renderNav(location.hash || "#/home"); if ((location.hash || "").startsWith("#/queue")) paintQueue(); }
 }
 
 /* The page glow follows the cover colour. Falls back to the default lime if the image can't be read. */
@@ -326,8 +375,8 @@ function tint(url) {
 }
 
 let polling = false;
-async function pollNow() {
-  if (!S.player || polling) return;
+async function pollNow(force = false) {
+  if (!S.player || (polling && !force)) return;
   polling = true;
   try { S.now = await api("now?entity_id=" + encodeURIComponent(S.player)); paintBar(); }
   catch { /* transient */ }

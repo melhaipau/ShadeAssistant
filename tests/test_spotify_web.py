@@ -99,7 +99,20 @@ def spotify_fake(state):
     ROUTES.append((lambda m, u, b: u == sw.WEB_PLAYER, lambda *a: Resp(200, text='<script src="https://open.spotifycdn.com/cdn/build/web-player/web-player.new.js">')))
     ROUTES.append((lambda m, u, b: u.endswith("web-player.new.js"), lambda *a: Resp(200, text='new X.l("libraryV3","query","' + "d" * 64 + '",null)')))
 
+HOME = {"home": {"sectionContainer": {"sections": {"items": [
+    {"data": {"title": {"transformedLabel": "Made For Sam"}}, "sectionItems": {"items": [
+        {"uri": "spotify:playlist:" + "D" * 22, "content": {"data": {"__typename": "Playlist", "uri": "spotify:playlist:" + "D" * 22, "name": "Daily Mix 1",
+            "description": "<a href=\"spotify:artist:1\">M83</a> &amp; more", "images": {"items": [{"sources": [{"url": "d.jpg", "width": 300}]}]}}}},
+        {"uri": "spotify:user:@:collection", "content": {"data": {"uri": "spotify:user:@:collection"}}},
+        {"uri": "spotify:album:" + "A" * 22, "content": {"data": {"__typename": "Album", "uri": "spotify:album:" + "A" * 22, "name": "Visions",
+            "artists": {"items": [{"profile": {"name": "Grimes"}}]}, "coverArt": {"sources": [{"url": "v.jpg", "width": 300}]}}}},
+        {"uri": "spotify:episode:1", "content": {"data": {"__typename": "Episode", "uri": "spotify:episode:1", "name": "Pod"}}},
+        {"uri": "spotify:playlist:" + "D" * 22, "content": {"data": {"__typename": "Playlist", "uri": "spotify:playlist:" + "D" * 22, "name": "dup"}}}]}},
+    {"data": {"title": {"transformedLabel": ""}}, "sectionItems": {"items": []}},
+    {"data": {"title": {"translatedBaseText": "Made For {0}"}}, "sectionItems": {"items": []}}]}}}}
+
 DATA = {
+    "home": HOME,
     "profileAttributes": {"me": {"profile": {"name": "Sam", "username": "sam"}}},
     "libraryV3": {"me": {"libraryV3": {"totalCount": 3, "items": [
         {"item": {"data": {"__typename": "Playlist", "uri": "spotify:playlist:" + "P" * 22, "name": "Focus",
@@ -128,6 +141,15 @@ async def run():
     check("playlist tracks", (await s.playlist("P" * 22))["tracks"][0]["artist"] == "M83")
     al = await s.album("A" * 22)
     check("album tracks inherit artist/cover/year", al["tracks"][0]["artist"] == "M83" and al["tracks"][0]["thumb"] == "a.jpg" and al["year"] == "2011")
+
+    shelves = await s.home("Europe/London")
+    check("home: one titled shelf, episodes/untitled/dupes dropped", [sh["title"] for sh in shelves] == ["Made For Sam"] and len(shelves[0]["items"]) == 3)
+    cards = shelves[0]["items"]
+    check("home: playlist card with plain description", cards[0] == {"kind": "playlist", "id": "D" * 22, "title": "Daily Mix 1", "subtitle": "M83 & more", "image": "d.jpg"})
+    check("home: liked songs card", cards[1]["kind"] == "liked" and cards[1]["id"] == "liked")
+    check("home: album card", cards[2] == {"kind": "album", "id": "A" * 22, "title": "Visions", "subtitle": "Grimes", "image": "v.jpg"})
+    hv = [c for c in CALLS if c[0] == "POST" and c[2].get("operationName") == "home"][-1][2]["variables"]
+    check("home: variables as the web player sends them", hv["homeEndUserIntegration"] == "INTEGRATION_WEB_PLAYER" and hv["timeZone"] == "Europe/London")
 
     # purged hash heals from the web-player bundle, then is remembered on disk
     state["purged"] = True

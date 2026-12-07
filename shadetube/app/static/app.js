@@ -4,6 +4,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmt = (s) => (s || s === 0) ? Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0") : "";
 
 const I = {
+  chev: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg>',
   next: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 6l9 6-9 6zM17 6h2v12h-2z"/></svg>',
@@ -218,7 +220,7 @@ async function viewHome() {
   const token = (S.homeToken = (S.homeToken || 0) + 1);
   const live = () => token === S.homeToken && (location.hash || "#/home") === "#/home";
   const put = (id, html) => { if (live()) { const el = $(id); if (el) el.innerHTML = html; } };
-  const shelf = (title, tiles) => tiles ? `<h2>${esc(title)}</h2><div class="shelf">${tiles}</div>` : "";
+  const shelf = (title, tiles) => tiles ? `<h2>${esc(title)}</h2><div class="shelfwrap"><button class="sh-btn l" data-dir="-1" aria-label="Scroll left" hidden>${I.chev}</button><div class="shelf">${tiles}</div><button class="sh-btn r" data-dir="1" aria-label="Scroll right" hidden>${I.chev}</button></div>` : "";
   let html = `<h1>${greeting()}</h1>`;
   if (!S.sp.connected) {
     $("#view").innerHTML = html + `<div class="note"><b>Search above to play anything from YouTube Music.</b>
@@ -246,9 +248,23 @@ async function viewHome() {
     .catch(fail("Spotify's own shelves (Made for you and more)"));
 }
 
+/* Search history, kept in this browser. */
+const HIST_KEY = "spottube.searches";
+const history = () => { try { return JSON.parse(localStorage.getItem(HIST_KEY)) || []; } catch { return []; } };
+const saveHistory = (h) => { try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(0, 20))); } catch {} };
+const addHistory = (q) => saveHistory([q, ...history().filter((x) => x.toLowerCase() !== q.toLowerCase())]);
+const histHtml = (items) => items.map((q) => `<div class="hrow"><a href="#/search/${encodeURIComponent(q)}">${I.clock}<span>${esc(q)}</span></a><button data-del="${esc(q)}" aria-label="Remove ${esc(q)}">&times;</button></div>`).join("");
+
 async function viewSearch(q) {
   $("#q").value = q;
-  if (!q) { $("#view").innerHTML = '<div class="empty">Type a song, artist or album above.</div>'; return; }
+  if (!q) {
+    const h = history();
+    $("#view").innerHTML = h.length
+      ? `<div class="hhead"><h2>Recent searches</h2><button class="btn" id="hClear">Clear all</button></div><div class="hist">${histHtml(h)}</div>`
+      : '<div class="empty">Type a song, artist or album above.</div>';
+    return;
+  }
+  addHistory(q);
   const res = await api("search?q=" + encodeURIComponent(q) + "&limit=30");
   $("#view").innerHTML = `<h1>Results for “${esc(q)}”</h1>` +
     (res.length ? trackRows(res) : '<div class="empty">Nothing found. Try a different spelling.</div>');
@@ -461,3 +477,21 @@ window.addEventListener("hashchange", route);
   route();
   pollNow();
 })();
+
+/* Shelf arrows + search-history clicks */
+function shelfArrows(w) {
+  const s = w.querySelector(".shelf");
+  w.querySelector(".l").hidden = s.scrollLeft < 8;
+  w.querySelector(".r").hidden = s.scrollLeft + s.clientWidth >= s.scrollWidth - 8;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".sh-btn");
+  if (b) { const s = b.parentElement.querySelector(".shelf"); s.scrollBy({ left: b.dataset.dir * s.clientWidth * 0.85, behavior: "smooth" }); return; }
+  const d = e.target.closest("[data-del]");
+  if (d) { saveHistory(history().filter((x) => x !== d.dataset.del)); d.closest(".hrow").remove(); if (!history().length) viewSearch(""); return; }
+  if (e.target.closest("#hClear")) { saveHistory([]); viewSearch(""); }
+});
+document.addEventListener("scroll", (e) => { const w = e.target.closest && e.target.closest(".shelfwrap"); if (w) shelfArrows(w); }, true);
+new MutationObserver(() => document.querySelectorAll(".shelfwrap").forEach(shelfArrows)).observe($("#view"), { childList: true, subtree: true });
+window.addEventListener("resize", () => document.querySelectorAll(".shelfwrap").forEach(shelfArrows));
+$("#q").addEventListener("focus", () => { if (!$("#q").value && !(location.hash || "").startsWith("#/search") && history().length) location.hash = "#/search/"; });

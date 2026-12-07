@@ -122,7 +122,8 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 .badge{position:absolute;top:2px;right:0;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--accent-ink);
   font:700 .7rem/17px "Bricolage Grotesque",system-ui,sans-serif;font-style:normal;text-align:center}
 #nav a .count{margin-left:auto;font-style:normal;font-size:.8rem;background:var(--s3);color:var(--ink);border-radius:9px;padding:0 7px;line-height:20px}
-.shelf{display:grid;grid-auto-flow:column;grid-auto-columns:158px;gap:16px;overflow-x:auto;padding-bottom:10px;scroll-snap-type:x proximity}
+.shelf{display:grid;grid-auto-flow:column;grid-auto-columns:158px;gap:16px;overflow-x:auto;padding-bottom:10px;scroll-snap-type:x proximity;scrollbar-width:none}
+.shelf::-webkit-scrollbar{display:none}
 .shelf .tile{scroll-snap-align:start}
 .shelf .tile span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .qhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
@@ -136,3 +137,19 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 .qt .cv.liked{background:linear-gradient(135deg,#ddff47,#6fa300);color:var(--accent-ink)}
 .qt .cv svg{width:24px;height:24px}
 .qt b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+
+.shelfwrap{position:relative}
+.sh-btn{position:absolute;top:70px;z-index:2;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:rgba(20,20,20,.92);color:#fff;display:grid;place-items:center;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.5)}
+.sh-btn[hidden]{display:none}
+.sh-btn:hover{background:var(--accent);color:var(--accent-ink)}
+.sh-btn svg{width:20px;height:20px}
+.sh-btn.l{left:-10px}.sh-btn.l svg{transform:rotate(180deg)}
+.sh-btn.r{right:-10px}
+.hhead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hist{max-width:620px}
+.hrow{display:flex;align-items:center;border-radius:10px}
+.hrow:hover{background:var(--s2)}
+.hrow a{flex:1;display:flex;align-items:center;gap:14px;padding:11px 12px;min-width:0;color:var(--muted)}
+.hrow a span{color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow button{background:none;border:0;color:var(--muted);font-size:22px;padding:6px 14px;cursor:pointer}
+.hrow button:hover{color:#fff}

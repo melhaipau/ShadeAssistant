@@ -57,6 +57,7 @@ function cover(url, fallback = I.disc) {
 }
 
 /* ───────── track lists ───────── */
+const albumHref = (id) => (/^[A-Za-z0-9]{22}$/.test(id) ? "#/album/" : "#/ytalbum/") + encodeURIComponent(id);
 function trackRows(tracks, { playFromHere = false } = {}) {
   S.tracks = tracks;
   S.playFromHere = playFromHere;
@@ -65,7 +66,7 @@ function trackRows(tracks, { playFromHere = false } = {}) {
     <div class="row">
       ${t.thumb ? `<img src="${esc(t.thumb)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
       <div class="t"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
-      <div class="al">${esc(t.album || "")}</div>
+      <div class="al">${t.album_id ? `<a href="${albumHref(t.album_id)}">${esc(t.album || "")}</a>` : esc(t.album || "")}</div>
       <div class="du">${fmt(t.duration)}</div>
       <div class="ra">
         <button class="ib" data-act="queue" data-i="${i}" aria-label="Add ${esc(t.title)} to queue" title="Add to queue">${I.plus}</button>
@@ -133,6 +134,7 @@ async function route() {
     else if (name === "liked") await viewLiked();
     else if (name === "playlist") await viewDetail("playlist", arg);
     else if (name === "album") await viewDetail("album", arg);
+    else if (name === "ytalbum") await viewDetail("ytalbum", arg);
     else if (name === "queue") paintQueue();
     else if (name === "connect") viewConnect();
     else await viewHome();
@@ -266,8 +268,10 @@ async function viewSearch(q) {
   }
   addHistory(q);
   const res = await api("search?q=" + encodeURIComponent(q) + "&limit=30");
-  $("#view").innerHTML = `<h1>Results for “${esc(q)}”</h1>` +
-    (res.length ? trackRows(res) : '<div class="empty">Nothing found. Try a different spelling.</div>');
+  const albums = res.albums.length ? `<h2>Albums</h2><div class="shelfwrap"><button class="sh-btn l" data-dir="-1" aria-label="Scroll left" hidden>${I.chev}</button><div class="shelf">${res.albums.map((a) =>
+    `<a class="tile" href="#/ytalbum/${esc(a.id)}">${cover(a.image, I.disc)}<b>${esc(a.title)}</b><span>${esc([a.artist, a.type, a.year].filter(Boolean).join(" · "))}</span></a>`).join("")}</div><button class="sh-btn r" data-dir="1" aria-label="Scroll right" hidden>${I.chev}</button></div>` : "";
+  $("#view").innerHTML = `<h1>Results for “${esc(q)}”</h1>` + albums + (res.songs.length ? `<h2>Songs</h2>` + trackRows(res.songs) : "") +
+    (res.songs.length || res.albums.length ? "" : '<div class="empty">Nothing found. Try a different spelling.</div>');
 }
 
 async function viewPlaylists() {
@@ -304,8 +308,10 @@ async function loadMoreLiked() {
 }
 
 async function viewDetail(kind, id) {
-  const gate = needSpotify(); if (gate) { $("#view").innerHTML = gate; return; }
-  const d = await api(`spotify/${kind}/${encodeURIComponent(id)}`);
+  const yt = kind === "ytalbum";
+  const gate = yt ? null : needSpotify(); if (gate) { $("#view").innerHTML = gate; return; }
+  const d = await api(`${yt ? "ytm/album" : "spotify/" + kind}/${encodeURIComponent(id)}`);
+  if (yt) kind = "album";
   const meta = kind === "album" ? `${esc(d.owner)}${d.year ? " · " + esc(d.year) : ""}` : `By ${esc(d.owner || "Spotify")}`;
   $("#view").innerHTML = `<div class="hero">${cover(d.image)}<div><span class="muted">${kind === "album" ? "Album" : "Playlist"}</span>
     <h1>${esc(d.name)}</h1><span class="muted">${meta} · ${d.tracks.length} songs</span>
@@ -359,7 +365,7 @@ function queueRow(t, i, now = false) {
   return `<div class="row ${now ? "now" : ""}">
       ${t.thumb ? `<img src="${esc(t.thumb)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
       <div class="t"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
-      <div class="al">${esc(t.album || "")}</div><div class="du">${fmt(t.duration)}</div><div class="ra">${acts}</div></div>`;
+      <div class="al">${t.album_id ? `<a href="${albumHref(t.album_id)}">${esc(t.album || "")}</a>` : esc(t.album || "")}</div><div class="du">${fmt(t.duration)}</div><div class="ra">${acts}</div></div>`;
 }
 
 function paintQueue() {
@@ -397,7 +403,8 @@ function paintBar() {
   const n = S.now, c = n && n.current;
   $("#npTitle").textContent = c ? c.title : "Nothing playing";
   const next = n && n.queue && n.queue[0];
-  $("#npArtist").textContent = c ? c.artist + (next ? " · Next: " + next.title : "") : S.player ? "Search or open your library to play" : "Pick a speaker, then play something";
+  const alb = c && c.album_id && c.album ? ` · <a class="npalb" href="${albumHref(c.album_id)}" title="Open album">${esc(c.album)}</a>` : "";
+  $("#npArtist").innerHTML = c ? esc(c.artist) + alb + (next ? " · Next: " + esc(next.title) : "") : esc( S.player ? "Search or open your library to play" : "Pick a speaker, then play something");
   const qn = (n && n.queue_total) || 0;
   $("#bQueue").innerHTML = I.queue + (qn ? `<i class="badge">${qn > 99 ? "99+" : qn}</i>` : "");
   const art = $("#npArt");

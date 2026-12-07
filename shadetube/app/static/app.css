@@ -153,3 +153,6 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 .hrow a span{color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrow button{background:none;border:0;color:var(--muted);font-size:22px;padding:6px 14px;cursor:pointer}
 .hrow button:hover{color:#fff}
+
+.row .al a:hover,.npalb:hover{color:#fff;text-decoration:underline}
+.npalb{color:inherit}

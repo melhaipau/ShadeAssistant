@@ -278,25 +278,55 @@ async def players():
     ]
 
 
+def _thumb(r: dict) -> str | None:
+    t = r.get("thumbnails") or []
+    return t[-1]["url"] if t else None
+
+
+def _names(r: dict) -> str:
+    return ", ".join(a["name"] for a in r.get("artists") or [] if a.get("name"))
+
+
 @app.get("/api/search")
 async def search(q: str, limit: int = 20):
+    """Songs and albums from YouTube Music."""
     if not q.strip():
-        return []
-    raw = await asyncio.to_thread(ytm.search, q, filter="songs", limit=min(limit, 40))
-    out = []
-    for r in raw:
-        if not r.get("videoId"):
-            continue
-        thumbs = r.get("thumbnails") or []
-        out.append({
-            "id": r["videoId"],
-            "title": r.get("title"),
-            "artist": ", ".join(a["name"] for a in r.get("artists") or []),
-            "album": (r.get("album") or {}).get("name"),
-            "duration": r.get("duration_seconds"),
-            "thumb": thumbs[-1]["url"] if thumbs else None,
-        })
-    return out
+        return {"songs": [], "albums": []}
+    n = min(limit, 40)
+    songs_raw, albums_raw = await asyncio.gather(
+        asyncio.to_thread(ytm.search, q, filter="songs", limit=n),
+        asyncio.to_thread(ytm.search, q, filter="albums", limit=12),
+        return_exceptions=True,
+    )
+    if isinstance(songs_raw, Exception):
+        raise songs_raw
+    songs = [{
+        "id": r["videoId"], "title": r.get("title"), "artist": _names(r),
+        "album": (r.get("album") or {}).get("name"), "album_id": (r.get("album") or {}).get("id"),
+        "duration": r.get("duration_seconds"), "thumb": _thumb(r),
+    } for r in songs_raw if r.get("videoId")]
+    albums = []
+    if not isinstance(albums_raw, Exception):  # albums are a bonus: songs still show if this fails
+        albums = [{"id": r["browseId"], "title": r.get("title"), "artist": _names(r), "year": r.get("year"),
+                   "type": r.get("type") or "Album", "image": _thumb(r)} for r in albums_raw if r.get("browseId")]
+    return {"songs": songs, "albums": albums}
+
+
+@app.get("/api/ytm/album/{bid}")
+async def ytm_album(bid: str):
+    if not re.fullmatch(r"MPREb_[\w-]{6,20}", bid):
+        raise HTTPException(400, "Bad album id")
+    try:
+        a = await asyncio.to_thread(ytm.get_album, bid)
+    except Exception as e:
+        raise HTTPException(502, f"YouTube Music album lookup failed: {e}")
+    img = _thumb(a)
+    owner = _names(a)
+    tracks = [{
+        "id": t["videoId"], "title": t.get("title"), "artist": _names(t) or owner, "album": a.get("title"),
+        "album_id": bid, "duration": t.get("duration_seconds"), "thumb": img,
+    } for t in a.get("tracks") or [] if t.get("videoId")]
+    return {"name": a.get("title"), "owner": owner, "year": a.get("year"), "image": img, "tracks": tracks}
 
 
 @app.api_route("/api/audio/{video_id}", methods=["GET", "HEAD"])
@@ -337,6 +367,7 @@ class Track(BaseModel):
     title: str
     artist: str = ""
     album: str | None = None
+    album_id: str | None = None
     duration: int | None = None
     thumb: str | None = None
 

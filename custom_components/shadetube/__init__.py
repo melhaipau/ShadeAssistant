@@ -38,7 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 f"{urls[0]}/api/search", params={"q": call.data["query"], "limit": 15}
             ) as resp:
                 resp.raise_for_status()
-                return {"results": await resp.json()}
+                return {"results": (await resp.json())["songs"]}
         except Exception as err:
             raise HomeAssistantError(f"SpotTube search failed: {err}") from err
 

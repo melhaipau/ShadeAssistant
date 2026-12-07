@@ -140,7 +140,7 @@ def _artists(node) -> str:
     return ", ".join(names)
 
 
-def parse_track(d: dict | None, album_name: str | None = None, album_img: str | None = None) -> dict | None:
+def parse_track(d: dict | None, album_name: str | None = None, album_img: str | None = None, album_id: str | None = None) -> dict | None:
     if not isinstance(d, dict) or not d.get("name"):
         return None
     if d.get("__typename") not in (None, "Track"):
@@ -151,6 +151,7 @@ def parse_track(d: dict | None, album_name: str | None = None, album_img: str | 
         "title": d["name"],
         "artist": _artists(d.get("artists")) or _artists(alb.get("artists")),
         "album": alb.get("name") or album_name,
+        "album_id": last_segment(alb["uri"]) if str(alb.get("uri") or "").startswith("spotify:album:") else album_id,
         "duration": int(dur // 1000) if dur else None,
         "thumb": pick_image((alb.get("coverArt") or {}).get("sources")) or album_img,
     }
@@ -685,7 +686,7 @@ class SpotifyWeb:
             tv2 = a.get("tracksV2") or {}
             items = tv2.get("items") or []
             for it in items:
-                t = parse_track(it.get("track"), meta["name"], meta["image"])
+                t = parse_track(it.get("track"), meta["name"], meta["image"], aid)
                 if t:
                     if not t["artist"]:
                         t["artist"] = meta["owner"]

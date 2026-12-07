@@ -169,7 +169,7 @@ class ShadeTubePlayer(MediaPlayerEntity):
                 f"{self._url}/api/search", params={"q": query, "limit": 5}
             ) as resp:
                 resp.raise_for_status()
-                return await resp.json()
+                return (await resp.json())["songs"]
         except Exception as err:
             raise HomeAssistantError(f"SpotTube search failed: {err}") from err
 

@@ -40,6 +40,11 @@ BUILTIN_HASHES = {
     "fetchLibraryTracks": "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240",
     "getAlbum": "6a74b456cd1735c9193d9e8ec8cc5184cad7ce13572210315229db3975964361",
     "home": "76243c78b0e20ecdbe41b794dec8cbe73f75e585b0a7201b8d2e84578412847a",
+    "addToLibrary": "1ad0d40b3c09660d818b9e770eb1e84745dfbe941df159a64f8772b6fa2bfc3a",
+    "removeFromLibrary": "1ad0d40b3c09660d818b9e770eb1e84745dfbe941df159a64f8772b6fa2bfc3a",
+    "areEntitiesInLibrary": "134337999233cc6fdd6b1e6dbf94841409f04a946c5c7b744b09ba0dfe5a85ed",
+    "searchTracks": "b02683192a98dde7966b5e6655a79eeb62713eab703eda9902c932818dd52751",
+    "searchAlbums": "202cb3305e31e5a0767ba7925f28bd728cf8f8b0217e6da43909056071cd70e9",
     "queryWhatsNewFeed": "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e",
     "queryArtistOverview": "7f86ff63e38c24973a2842b672abe44c910c1973978dc8a4a0cb648edef34527",
 }
@@ -148,6 +153,7 @@ def parse_track(d: dict | None, album_name: str | None = None, album_img: str | 
     dur = (d.get("trackDuration") or d.get("duration") or {}).get("totalMilliseconds")
     alb = d.get("albumOfTrack") or {}
     return {
+        "spotify_id": last_segment(d["uri"]) if str(d.get("uri") or "").startswith("spotify:track:") else None,
         "title": d["name"],
         "artist": _artists(d.get("artists")) or _artists(alb.get("artists")),
         "album": alb.get("name") or album_name,
@@ -155,6 +161,12 @@ def parse_track(d: dict | None, album_name: str | None = None, album_img: str | 
         "duration": int(dur // 1000) if dur else None,
         "thumb": pick_image((alb.get("coverArt") or {}).get("sources")) or album_img,
     }
+
+
+def norm(text: str) -> str:
+    """Lower-case letters and digits only, with "(feat. ...)" / "- Remastered" style tails dropped."""
+    text = re.split(r"\s[-(\[]\s*(?:feat|ft|with|remaster|remastered|live|deluxe)", text or "", maxsplit=1, flags=re.I)[0]
+    return re.sub(r"[^\w]+", "", text.lower())
 
 
 def last_segment(uri: str) -> str:
@@ -353,6 +365,8 @@ class SpotifyWeb:
         self.cache_path = os.path.join(os.path.dirname(path) or ".", "spotify_cache.json")
         self.scan: dict = {"artists": {}, "scanned_at": 0}
         self.scanning = False
+        self.saved: dict[tuple[str, str], bool] = {}
+        self.cache: dict = {}
         self._task: asyncio.Task | None = None
         self._load()
 
@@ -769,3 +783,57 @@ class SpotifyWeb:
             self.scanning = True
             self._task = asyncio.create_task(self._scan_upcoming())
         return {"items": items[:20], "scanning": self.scanning}
+
+    # --- Saving (the web player's own add/removeFromLibrary mutations: a track = Liked Songs, an album = saved album) ---
+    async def set_saved(self, kind: str, ids: list[str], saved: bool) -> None:
+        if not ids:
+            return
+        await self.query("addToLibrary" if saved else "removeFromLibrary",
+                         {"libraryItemUris": [f"spotify:{kind}:{i}" for i in ids]})
+        self.cache.pop(kind, None)
+        self.saved.update({(kind, i): saved for i in ids})
+
+    async def are_saved(self, kind: str, ids: list[str]) -> dict[str, bool]:
+        out: dict[str, bool] = {}
+        for i in ids:
+            if (kind, i) in self.saved:
+                out[i] = self.saved[(kind, i)]
+        todo = [i for i in ids if i not in out]
+        if todo:
+            data = await self.query("areEntitiesInLibrary", {"uris": [f"spotify:{kind}:{i}" for i in todo]})
+            lookup = data.get("lookup") or []
+            for i, e in zip(todo, lookup):
+                v = ((e or {}).get("data") or {}).get("saved")
+                if not isinstance(v, bool):
+                    v = (e or {}).get("saved")
+                if isinstance(v, bool):
+                    out[i] = v
+                    self.saved[(kind, i)] = v
+        return out
+
+    # --- Matching what YouTube Music plays to Spotify (so it can be liked / saved) ---
+    async def find(self, kind: str, title: str, artist: str, duration: int | None = None) -> str | None:
+        op, key = ("searchTracks", "tracksV2") if kind == "track" else ("searchAlbums", "albumsV2")
+        vars_ = {"searchTerm": f"{title} {artist.split(',')[0]}".strip(), "offset": 0, "limit": 10, "numberOfTopResults": 10,
+                 "includeAudiobooks": False, "includePreReleases": False, "includeAlbumPreReleases": False,
+                 "includeAuthors": False, "includeEpisodeContentRatingsV2": False}
+        data = await self.query(op, vars_)
+        items = (((data.get("searchV2") or {}).get(key)) or {}).get("items") or []
+        want_t, want_a = norm(title), norm(artist.split(",")[0])
+        best, best_score = None, 0.0
+        for it in items:
+            d = ((it.get("item") or it).get("data")) or {}
+            uri = d.get("uri") or ""
+            if not uri.startswith(f"spotify:{kind}:"):
+                continue
+            name = norm(d.get("name") or "")
+            artists = norm(_artists(d.get("artists")) or _artists((d.get("albumOfTrack") or {}).get("artists")))
+            score = (2.0 if name == want_t else 1.0 if want_t in name or name in want_t else 0.0)
+            score += 1.0 if want_a and want_a in artists else 0.0
+            if kind == "track" and duration:
+                dur = (d.get("trackDuration") or d.get("duration") or {}).get("totalMilliseconds")
+                if dur and abs(dur // 1000 - duration) <= 3:
+                    score += 1.0
+            if score > best_score:
+                best, best_score = last_segment(uri), score
+        return best if best_score >= 2.5 else None

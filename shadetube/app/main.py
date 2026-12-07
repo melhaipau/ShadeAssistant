@@ -368,6 +368,7 @@ class Track(BaseModel):
     artist: str = ""
     album: str | None = None
     album_id: str | None = None
+    spotify_id: str | None = None
     duration: int | None = None
     thumb: str | None = None
 
@@ -606,6 +607,58 @@ async def sp_album(aid: str):
     if not re.fullmatch(r"[A-Za-z0-9]{22}", aid):
         raise HTTPException(400, "Bad album id")
     return await sp.album(aid)
+
+
+class SaveReq(BaseModel):
+    kind: str  # track | album
+    id: str | None = None  # a Spotify id, when we have one
+    title: str = ""
+    artist: str = ""
+    duration: int | None = None
+    saved: bool = True
+
+
+async def spotify_target(kind: str, sid: str | None, title: str, artist: str, duration: int | None) -> str | None:
+    if sid and re.fullmatch(r"[A-Za-z0-9]{22}", sid):
+        return sid
+    return await sp.find(kind, title, artist, duration) if title else None
+
+
+@app.post("/api/spotify/save")
+@sp_guard
+async def sp_save(req: SaveReq):
+    """Like / unlike a song, or save / remove an album. Works for YouTube Music items by matching them on Spotify."""
+    if req.kind not in ("track", "album"):
+        raise HTTPException(400, "kind must be track or album")
+    sid = await spotify_target(req.kind, req.id, req.title, req.artist, req.duration)
+    if not sid:
+        raise HTTPException(404, "Couldn't find this on Spotify, so it can't be added to your library.")
+    await sp.set_saved(req.kind, [sid], req.saved)
+    return {"id": sid, "saved": req.saved}
+
+
+class SavedReq(BaseModel):
+    kind: str
+    ids: list[str]
+
+
+@app.post("/api/spotify/saved")
+@sp_guard
+async def sp_saved(req: SavedReq):
+    if req.kind not in ("track", "album"):
+        raise HTTPException(400, "kind must be track or album")
+    ids = [i for i in req.ids if re.fullmatch(r"[A-Za-z0-9]{22}", i)][:50]
+    return await sp.are_saved(req.kind, ids)
+
+
+@app.post("/api/spotify/lookup")
+@sp_guard
+async def sp_lookup(req: SaveReq):
+    """The Spotify id (and saved state) for a YouTube Music song or album, for the heart / save buttons."""
+    sid = await spotify_target(req.kind, req.id, req.title, req.artist, req.duration)
+    if not sid:
+        return {"id": None, "saved": False}
+    return {"id": sid, "saved": (await sp.are_saved(req.kind, [sid])).get(sid, False)}
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True), name="ui")

@@ -4,6 +4,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmt = (s) => (s || s === 0) ? Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0") : "";
 
 const I = {
+  heartO: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 20.5l-1.4-1.3C5.9 14.9 3 12.3 3 9.1 3 6.5 5 4.5 7.5 4.5c1.7 0 3.4.9 4.5 2.3 1.1-1.4 2.8-2.3 4.5-2.3C19 4.5 21 6.5 21 9.1c0 3.2-2.9 5.8-7.6 10.1z"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/></svg>',
   clock: '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>',
@@ -58,21 +59,73 @@ function cover(url, fallback = I.disc) {
 
 /* ───────── track lists ───────── */
 const albumHref = (id) => (/^[A-Za-z0-9]{22}$/.test(id) ? "#/album/" : "#/ytalbum/") + encodeURIComponent(id);
-function trackRows(tracks, { playFromHere = false } = {}) {
+const likeBtn = (on, i) => `<button class="ib like${on ? " on" : ""}" data-act="like" ${i != null ? `data-i="${i}"` : ""} aria-pressed="${!!on}" aria-label="${on ? "Remove from Liked Songs" : "Add to Liked Songs"}" title="${on ? "Remove from Liked Songs" : "Add to Liked Songs"}">${on ? I.heart : I.heartO}</button>`;
+function setLike(btn, on) {
+  btn.classList.toggle("on", on); btn.setAttribute("aria-pressed", on); btn.innerHTML = on ? I.heart : I.heartO;
+  const t = on ? "Remove from Liked Songs" : "Add to Liked Songs"; btn.title = t; btn.setAttribute("aria-label", t);
+}
+function trackRows(tracks, { playFromHere = false, allLiked = false } = {}) {
   S.tracks = tracks;
   S.playFromHere = playFromHere;
+  if (allLiked) tracks.forEach((t) => { if (t.liked === undefined) t.liked = true; });
+  setTimeout(markSaved, 0);
   if (!tracks.length) return '<div class="empty">Nothing here yet.</div>';
   return '<div class="rows">' + tracks.map((t, i) => `
     <div class="row">
+      <div class="ra">
+        <button class="ib" data-act="play" data-i="${i}" aria-label="Play ${esc(t.title)}" title="Play">${I.play}</button>
+        <button class="ib" data-act="queue" data-i="${i}" aria-label="Add ${esc(t.title)} to queue" title="Add to queue">${I.plus}</button>
+      </div>
       ${t.thumb ? `<img src="${esc(t.thumb)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
       <div class="t"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
       <div class="al">${t.album_id ? `<a href="${albumHref(t.album_id)}">${esc(t.album || "")}</a>` : esc(t.album || "")}</div>
       <div class="du">${fmt(t.duration)}</div>
-      <div class="ra">
-        <button class="ib" data-act="queue" data-i="${i}" aria-label="Add ${esc(t.title)} to queue" title="Add to queue">${I.plus}</button>
-        <button class="ib" data-act="play" data-i="${i}" aria-label="Play ${esc(t.title)}" title="Play">${I.play}</button>
-      </div>
+      <div class="rl">${likeBtn(t.liked, i)}</div>
     </div>`).join("") + "</div>";
+}
+
+/* Which of the listed songs are already in Liked Songs (only the ones Spotify gave us an id for). */
+async function markSaved() {
+  if (!S.sp.connected) return;
+  const list = S.tracks, ids = list.filter((t) => t.spotify_id && t.liked === undefined).slice(0, 50).map((t) => t.spotify_id);
+  if (!ids.length) return;
+  try {
+    const r = await post("spotify/saved", { kind: "track", ids });
+    if (list !== S.tracks) return;
+    list.forEach((t, i) => {
+      if (t.spotify_id && t.spotify_id in r) { t.liked = r[t.spotify_id]; const b = document.querySelector(`.like[data-i="${i}"]`); if (b) setLike(b, t.liked); }
+    });
+  } catch { /* hearts just stay empty */ }
+}
+
+async function toggleLike(t, btn) {
+  if (!S.sp.connected) { toast("Connect Spotify first to like songs", true); return; }
+  const want = !t.liked;
+  btn.disabled = true;
+  try {
+    const r = await post("spotify/save", { kind: "track", id: t.spotify_id, title: t.title, artist: t.artist, duration: t.duration, saved: want });
+    t.spotify_id = r.id; t.liked = r.saved;
+    setLike(btn, t.liked);
+    toast(want ? "Added to Liked Songs" : "Removed from Liked Songs");
+    S.cache = {}; if (S.likedLoaded) S.likedLoaded = false;
+    if (btn.id === "bLike") S.np.key = null; else syncBarHeart(t);
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+}
+/* The player-bar heart follows the playing song. */
+S.np = { key: null };
+async function syncBarHeart(done) {
+  const c = S.now && S.now.current, btn = $("#bLike");
+  if (!c || !S.sp.connected) { btn.hidden = true; S.np.key = null; return; }
+  btn.hidden = false;
+  if (done && done.title === c.title && done.artist === c.artist) { S.np.cur = { ...c, spotify_id: done.spotify_id, liked: done.liked }; setLike(btn, !!done.liked); return; }
+  const key = c.id || c.title + c.artist;
+  if (S.np.key === key) return;
+  S.np.key = key; S.np.cur = { ...c, liked: false }; setLike(btn, false);
+  try {
+    const r = await post("spotify/lookup", { kind: "track", id: c.spotify_id, title: c.title, artist: c.artist, duration: c.duration });
+    if (S.np.key === key) { S.np.cur.spotify_id = r.id; S.np.cur.liked = r.saved; setLike(btn, r.saved); }
+  } catch { /* leave the empty heart; clicking will try again */ }
 }
 
 async function sendPlay(tracks, mode = "play", shuffle = false) {
@@ -95,6 +148,8 @@ document.addEventListener("click", (e) => {
   else if (act === "playall") sendPlay(S.tracks, "play");
   else if (act === "shuffleall") sendPlay(S.tracks, "play", true);
   else if (act === "more") loadMoreLiked();
+  else if (act === "like") toggleLike(b.id === "bLike" ? S.np.cur : S.tracks[i], b);
+  else if (act === "albumsave") toggleAlbumSave(b);
   else if (act === "login") spLogin();
   else if (act === "qjump") queueOp("queue/jump", i);
   else if (act === "qremove") queueOp("queue/remove", i);
@@ -297,7 +352,7 @@ function paintLiked() {
   $("#view").innerHTML = `<h1>Liked songs</h1>
     <p class="muted">${S.likedTotal} songs</p>
     <div class="acts"><button class="btn pri" data-act="playall">Play</button><button class="btn" data-act="shuffleall">Shuffle</button></div>
-    ${trackRows(liked, { playFromHere: true })}
+    ${trackRows(liked, { playFromHere: true, allLiked: true })}
     ${S.likedNext != null ? '<div class="acts"><button class="btn" data-act="more">Load more</button></div>' : ""}`;
 }
 async function loadMoreLiked() {
@@ -315,8 +370,36 @@ async function viewDetail(kind, id) {
   const meta = kind === "album" ? `${esc(d.owner)}${d.year ? " · " + esc(d.year) : ""}` : `By ${esc(d.owner || "Spotify")}`;
   $("#view").innerHTML = `<div class="hero">${cover(d.image)}<div><span class="muted">${kind === "album" ? "Album" : "Playlist"}</span>
     <h1>${esc(d.name)}</h1><span class="muted">${meta} · ${d.tracks.length} songs</span>
-    <div class="acts"><button class="btn pri" data-act="playall">Play</button><button class="btn" data-act="shuffleall">Shuffle</button></div></div></div>
+    <div class="acts"><button class="btn pri" data-act="playall">Play</button><button class="btn" data-act="shuffleall">Shuffle</button>${kind === "album" ? '<button class="btn" data-act="albumsave" id="albSave" hidden></button>' : ""}</div></div></div>
     ${trackRows(d.tracks, { playFromHere: true })}`;
+  if (kind === "album") initAlbumSave(yt ? { title: d.name, artist: d.owner } : { id });
+}
+
+/* "Add to library": saves the album on Spotify (synced to every Spotify app). YouTube Music albums are matched by name. */
+async function initAlbumSave(info) {
+  const btn = $("#albSave"); if (!btn || !S.sp.connected) return;
+  S.album = { ...info, saved: false };
+  try {
+    if (info.id) { const r = await post("spotify/saved", { kind: "album", ids: [info.id] }); S.album.saved = !!r[info.id]; S.album.sid = info.id; }
+    else { const r = await post("spotify/lookup", { kind: "album", title: info.title, artist: info.artist }); S.album.saved = r.saved; S.album.sid = r.id; if (!r.id) return; }
+  } catch { return; }
+  if ($("#albSave") === btn) paintAlbumSave(btn);
+}
+function paintAlbumSave(btn) {
+  btn.hidden = false;
+  btn.innerHTML = (S.album.saved ? I.heart : I.heartO) + (S.album.saved ? " In your library" : " Add to library");
+  btn.classList.toggle("on", S.album.saved);
+}
+async function toggleAlbumSave(btn) {
+  const a = S.album; if (!a) return;
+  btn.disabled = true;
+  try {
+    const r = await post("spotify/save", { kind: "album", id: a.sid, title: a.title, artist: a.artist, saved: !a.saved });
+    a.sid = r.id; a.saved = r.saved; paintAlbumSave(btn);
+    S.library = null; S.cache = {};
+    toast(r.saved ? "Album added to your Spotify library" : "Album removed from your library");
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
 }
 
 async function refreshStatus() {
@@ -401,6 +484,7 @@ $("#vol").oninput = (e) => { clearTimeout(volTimer); volTimer = setTimeout(() =>
 let lastArt = "";
 function paintBar() {
   const n = S.now, c = n && n.current;
+  syncBarHeart();
   $("#npTitle").textContent = c ? c.title : "Nothing playing";
   const next = n && n.queue && n.queue[0];
   const alb = c && c.album_id && c.album ? ` · <a class="npalb" href="${albumHref(c.album_id)}" title="Open album">${esc(c.album)}</a>` : "";

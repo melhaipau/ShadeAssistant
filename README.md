@@ -63,3 +63,11 @@ Add `enqueue: add` to queue instead of playing now.
 - yt-dlp breaks when YouTube changes; the add-on upgrades it on every start, so restart it if playback fails.
 - Not included from the Windows app: Spotify library login, EQ/crossfade, downloads, lyrics, stats.
 - For personal use. Streaming YouTube audio this way is against YouTube's terms.
+
+
+## Liking songs and saving albums
+
+Each song row has a heart (and the player bar has one for what's playing): it adds the song to your Spotify **Liked Songs**,
+and removes it again. Album pages have an **Add to library** button that saves the album to your Spotify library. Both sync to
+your other Spotify apps. Songs and albums from YouTube Music search are matched to Spotify by title and artist; if no
+confident match is found you'll get a message instead of a wrong song being liked. The play / add-to-queue buttons sit on the left of each row.

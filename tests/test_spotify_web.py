@@ -73,7 +73,7 @@ trk = {"__typename": "Track", "uri": "spotify:track:1", "name": "Midnight City",
        "artists": {"items": [{"profile": {"name": "M83"}}]},
        "albumOfTrack": {"name": "Hurry Up", "coverArt": {"sources": [{"url": "big", "width": 640}, {"url": "mid", "width": 300}]}}}
 t = sw.parse_track(trk)
-check("parse_track", t == {"title": "Midnight City", "artist": "M83", "album": "Hurry Up", "duration": 243, "thumb": "mid"})
+check("parse_track", t == {"spotify_id": "1", "title": "Midnight City", "artist": "M83", "album": "Hurry Up", "album_id": None, "duration": 243, "thumb": "mid"})
 check("parse_track skips episodes", sw.parse_track({"__typename": "Episode", "name": "x"}) is None)
 
 # ── full flow against the fake ──
@@ -196,6 +196,8 @@ sh = {"home": {"sectionContainer": {"sections": {"items": [{"data": {"title": {"
       "sectionItems": {"items": [{"content": {"data": {"__typename": "Playlist"}}}]}}]}}}}
 check("home summary", w.summarize_home(sh)[0]["types"] == {"Playlist": 1})
 
+check("norm drops feat/remaster tails", w.norm("Genesis (feat. X)") == "genesis" and w.norm("Song - Remastered 2011") == "song")
+check("parse_track keeps spotify id", w.parse_track({"name": "A", "uri": "spotify:track:" + "T" * 22, "artists": {"items": []}})["spotify_id"] == "T" * 22)
 print("\n%d failure(s)" % failures)
 sys.exit(1 if failures else 0)
 

@@ -1,5 +1,5 @@
 name: ShadeTube
-version: "0.1.0"
+version: "0.1.1"
 slug: shadetube
 description: Search YouTube Music and stream it to your Home Assistant speakers
 arch: [amd64, aarch64]

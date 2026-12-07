@@ -1,4 +1,4 @@
-ARG BUILD_FROM
+ARG BUILD_FROM=ghcr.io/home-assistant/base:latest
 FROM $BUILD_FROM
 RUN apk add --no-cache python3 py3-pip ffmpeg nodejs
 RUN python3 -m venv /venv \

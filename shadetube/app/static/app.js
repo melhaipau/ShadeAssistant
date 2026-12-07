@@ -1,0 +1,375 @@
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (s) => (s || s === 0) ? Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0") : "";
+
+const I = {
+  play: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg>',
+  next: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 6l9 6-9 6zM17 6h2v12h-2z"/></svg>',
+  prev: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M18 6l-9 6 9 6zM5 6h2v12H5z"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>',
+  queue: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 7h12M4 12h12M4 17h7M18 14v6l4-3z"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 7h3c5 0 7 10 12 10h3M3 17h3c1.5 0 2.6-.8 3.6-2M14 9c1-1.2 2.2-2 4-2h3M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>',
+  list: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h10"/></svg>',
+  disc: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg>',
+  heart: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 20.5l-1.4-1.3C5.9 14.9 3 12.3 3 9.1 3 6.5 5 4.5 7.5 4.5c1.7 0 3.4.9 4.5 2.3 1.1-1.4 2.8-2.3 4.5-2.3C19 4.5 21 6.5 21 9.1c0 3.2-2.9 5.8-7.6 10.1z"/></svg>',
+  link: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg>',
+};
+
+const S = {
+  sp: { configured: false, connected: false, name: "" },
+  tracks: [],           // tracks currently listed on screen
+  detail: null,         // last opened playlist/album
+  player: localStorage.getItem("player") || "",
+  now: null,
+  library: null,
+  likedNext: null,
+};
+
+/* ───────── helpers ───────── */
+let toastTimer;
+function toast(msg, bad = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "on" + (bad ? " bad" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.className = ""), 3200);
+}
+
+async function api(path, opts) {
+  const r = await fetch("api/" + path, opts);
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* keep statusText */ }
+    throw new Error(msg);
+  }
+  return r.json();
+}
+const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+function cover(url, fallback = I.disc) {
+  return `<div class="cover" ${url ? `style="background-image:url('${esc(url)}')"` : ""}>${url ? "" : fallback}</div>`;
+}
+
+/* ───────── track lists ───────── */
+function trackRows(tracks, { playFromHere = false } = {}) {
+  S.tracks = tracks;
+  S.playFromHere = playFromHere;
+  if (!tracks.length) return '<div class="empty">Nothing here yet.</div>';
+  return '<div class="rows">' + tracks.map((t, i) => `
+    <div class="row">
+      ${t.thumb ? `<img src="${esc(t.thumb)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
+      <div class="t"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
+      <div class="al">${esc(t.album || "")}</div>
+      <div class="du">${fmt(t.duration)}</div>
+      <div class="ra">
+        <button class="ib" data-act="queue" data-i="${i}" aria-label="Add ${esc(t.title)} to queue" title="Add to queue">${I.plus}</button>
+        <button class="ib" data-act="play" data-i="${i}" aria-label="Play ${esc(t.title)}" title="Play">${I.play}</button>
+      </div>
+    </div>`).join("") + "</div>";
+}
+
+async function sendPlay(tracks, mode = "play", shuffle = false) {
+  if (!S.player) return toast("Pick a speaker first", true);
+  try {
+    await post("play", { entity_id: S.player, tracks, mode, shuffle });
+    toast(mode === "add" ? "Added to queue" : mode === "next" ? "Playing next" : "Playing");
+    pollNow();
+  } catch (e) { toast(e.message, true); }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  const act = b.dataset.act, i = +b.dataset.i;
+  if (act === "play") {
+    const list = S.playFromHere ? S.tracks.slice(i) : [S.tracks[i]];
+    sendPlay(list, "play");
+  } else if (act === "queue") sendPlay([S.tracks[i]], "add");
+  else if (act === "playall") sendPlay(S.tracks, "play");
+  else if (act === "shuffleall") sendPlay(S.tracks, "play", true);
+  else if (act === "more") loadMoreLiked();
+  else if (act === "connect") spConnect();
+  else if (act === "finish") spFinish();
+  else if (act === "logout") spLogout();
+});
+
+/* ───────── router ───────── */
+const NAV = [
+  ["#/home", "Home", I.home],
+  ["#/playlists", "Playlists", I.list],
+  ["#/albums", "Albums", I.disc],
+  ["#/liked", "Liked songs", I.heart],
+  ["#/connect", "Spotify", I.link],
+];
+
+function renderNav(route) {
+  $("#nav").innerHTML = NAV.map(([h, label, icon]) =>
+    `<a href="${h}" ${route.startsWith(h) ? 'aria-current="page"' : ""}>${icon}<span>${label}</span></a>`).join("");
+  $("#spot").innerHTML = S.sp.connected
+    ? `<b>Spotify connected</b>${esc(S.sp.name)}`
+    : `<b>Spotify</b>Connect to see your playlists and albums.`;
+}
+
+async function route() {
+  const hash = location.hash || "#/home";
+  const [, name, arg] = hash.match(/^#\/([^/]*)\/?(.*)$/) || [];
+  renderNav(hash);
+  const v = $("#view");
+  v.innerHTML = '<div class="empty">Loading…</div>';
+  $("#main").scrollTop = 0;
+  try {
+    if (name === "search") await viewSearch(decodeURIComponent(arg));
+    else if (name === "playlists") await viewPlaylists();
+    else if (name === "albums") await viewAlbums();
+    else if (name === "liked") await viewLiked();
+    else if (name === "playlist") await viewDetail("playlist", arg);
+    else if (name === "album") await viewDetail("album", arg);
+    else if (name === "connect") viewConnect();
+    else await viewHome();
+  } catch (e) {
+    v.innerHTML = `<div class="note err" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+function needSpotify() {
+  if (S.sp.connected) return null;
+  return `<div class="note"><b>Spotify isn't connected.</b><p class="muted">Connect it to browse your playlists, albums and liked songs here.</p>
+    <a class="btn pri" href="#/connect">Set up Spotify</a></div>`;
+}
+
+/* ───────── views ───────── */
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? "Still up?" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
+
+async function library() {
+  if (!S.library) {
+    const [playlists, albums] = await Promise.all([api("spotify/playlists"), api("spotify/albums")]);
+    S.library = { playlists, albums };
+  }
+  return S.library;
+}
+
+const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.count ?? ""} songs${p.owner ? " · " + esc(p.owner) : ""}</span></a>`;
+const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
+
+async function viewHome() {
+  let html = `<h1>${greeting()}</h1>`;
+  if (!S.sp.connected) {
+    html += `<div class="note"><b>Search above to play anything from YouTube Music.</b>
+      <p class="muted">Want your own playlists and albums here too? Connect Spotify.</p>
+      <a class="btn pri" href="#/connect">Set up Spotify</a></div>`;
+  } else {
+    const lib = await library();
+    html += `<div class="grid">
+      <a class="tile liked" href="#/liked">${`<div class="cover">${I.heart.replace("<svg", '<svg width="56" height="56"')}</div>`}<b>Liked songs</b><span>Everything you've saved</span></a>
+      ${lib.playlists.slice(0, 5).map(plTile).join("")}</div>`;
+    if (lib.albums.length) html += `<h2>Your albums</h2><div class="grid">${lib.albums.slice(0, 12).map(alTile).join("")}</div>`;
+  }
+  $("#view").innerHTML = html;
+}
+
+async function viewSearch(q) {
+  $("#q").value = q;
+  if (!q) { $("#view").innerHTML = '<div class="empty">Type a song, artist or album above.</div>'; return; }
+  const res = await api("search?q=" + encodeURIComponent(q) + "&limit=30");
+  $("#view").innerHTML = `<h1>Results for “${esc(q)}”</h1>` +
+    (res.length ? trackRows(res) : '<div class="empty">Nothing found. Try a different spelling.</div>');
+}
+
+async function viewPlaylists() {
+  const gate = needSpotify(); if (gate) { $("#view").innerHTML = "<h1>Playlists</h1>" + gate; return; }
+  const { playlists } = await library();
+  $("#view").innerHTML = `<h1>Playlists</h1>` + (playlists.length ? `<div class="grid">${playlists.map(plTile).join("")}</div>` : '<div class="empty">No playlists found.</div>');
+}
+
+async function viewAlbums() {
+  const gate = needSpotify(); if (gate) { $("#view").innerHTML = "<h1>Albums</h1>" + gate; return; }
+  const { albums } = await library();
+  $("#view").innerHTML = `<h1>Albums</h1>` + (albums.length ? `<div class="grid">${albums.map(alTile).join("")}</div>` : '<div class="empty">No saved albums.</div>');
+}
+
+let liked = [];
+async function viewLiked() {
+  const gate = needSpotify(); if (gate) { $("#view").innerHTML = "<h1>Liked songs</h1>" + gate; return; }
+  const j = await api("spotify/liked?offset=0");
+  liked = j.tracks; S.likedNext = j.next; S.likedTotal = j.total;
+  paintLiked();
+}
+function paintLiked() {
+  $("#view").innerHTML = `<h1>Liked songs</h1>
+    <p class="muted">${S.likedTotal} songs</p>
+    <div class="acts"><button class="btn pri" data-act="playall">Play</button><button class="btn" data-act="shuffleall">Shuffle</button></div>
+    ${trackRows(liked, { playFromHere: true })}
+    ${S.likedNext != null ? '<div class="acts"><button class="btn" data-act="more">Load more</button></div>' : ""}`;
+}
+async function loadMoreLiked() {
+  try {
+    const j = await api("spotify/liked?offset=" + S.likedNext);
+    liked = liked.concat(j.tracks); S.likedNext = j.next; paintLiked();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function viewDetail(kind, id) {
+  const gate = needSpotify(); if (gate) { $("#view").innerHTML = gate; return; }
+  const d = await api(`spotify/${kind}/${encodeURIComponent(id)}`);
+  const meta = kind === "album" ? `${esc(d.owner)}${d.year ? " · " + esc(d.year) : ""}` : `By ${esc(d.owner || "Spotify")}`;
+  $("#view").innerHTML = `<div class="hero">${cover(d.image)}<div><span class="muted">${kind === "album" ? "Album" : "Playlist"}</span>
+    <h1>${esc(d.name)}</h1><span class="muted">${meta} · ${d.tracks.length} songs</span>
+    <div class="acts"><button class="btn pri" data-act="playall">Play</button><button class="btn" data-act="shuffleall">Shuffle</button></div></div></div>
+    ${trackRows(d.tracks, { playFromHere: true })}`;
+}
+
+async function refreshStatus() {
+  try { S.sp = await api("spotify/status"); } catch { /* keep defaults */ }
+}
+
+function viewConnect() {
+  const sp = S.sp;
+  const done = sp.connected;
+  $("#view").innerHTML = `<h1>Spotify</h1>` + (done
+    ? `<div class="note"><b>Connected${sp.name ? " as " + esc(sp.name) : ""}.</b><p class="muted">Your playlists, saved albums and liked songs show up in the sidebar. Songs play from their matching YouTube Music recording.</p>
+        <button class="btn" data-act="logout">Disconnect</button></div>`
+    : `<div class="note"><p style="margin-top:0">This uses Spotify's official login. You'll create a free Spotify developer app once, so ShadeTube can read your library. Your Spotify account needs Premium to own a developer app.</p>
+      <ol class="steps">
+        <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener"><u>Spotify developer dashboard</u></a> and click <b>Create app</b>.</li>
+        <li>Set the redirect URI to <code>${esc(sp.redirect_uri || "http://127.0.0.1:8099/callback")}</code> and tick <b>Web API</b>.</li>
+        <li>Copy the app's <b>Client ID</b> into this app's configuration as <code>spotify_client_id</code>, save, then restart the app.</li>
+        <li>${sp.configured ? "Click <b>Connect Spotify</b> below and approve access." : "<span class='muted'>After the restart, click Connect Spotify here.</span>"}</li>
+        <li>Your browser will then show a page that can't load. That's expected. Copy its full address from the address bar and paste it below.</li>
+      </ol>
+      <div class="acts"><button class="btn pri" data-act="connect" ${sp.configured ? "" : "disabled"}>Connect Spotify</button></div>
+      <div class="field"><input id="pasted" placeholder="http://127.0.0.1:8099/callback?code=…" aria-label="Address from the browser"><button class="btn" data-act="finish">Finish</button></div>
+    </div>`);
+}
+
+async function spConnect() {
+  try {
+    const { url } = await post("spotify/login", {});
+    window.open(url, "_blank", "noopener");
+    toast("Approve access in the new tab, then paste the address here");
+  } catch (e) { toast(e.message, true); }
+}
+async function spFinish() {
+  const url = ($("#pasted") || {}).value || "";
+  if (!url.trim()) return toast("Paste the address first", true);
+  try {
+    await post("spotify/finish", { url });
+    S.library = null; await refreshStatus(); toast("Spotify connected"); location.hash = "#/home"; route();
+  } catch (e) { toast(e.message, true); }
+}
+async function spLogout() {
+  await post("spotify/logout", {}); S.library = null; await refreshStatus(); toast("Disconnected"); route();
+}
+
+/* ───────── player bar ───────── */
+$("#bPrev").innerHTML = I.prev;
+$("#bNext").innerHTML = I.next;
+$("#bPlay").innerHTML = I.play;
+$("#bQueue").innerHTML = I.queue;
+
+async function control(action, value) {
+  if (!S.player) return toast("Pick a speaker first", true);
+  try { await post("control", { entity_id: S.player, action, value }); pollNow(); }
+  catch (e) { toast(e.message, true); }
+}
+$("#bPrev").onclick = () => control("prev");
+$("#bNext").onclick = () => control("next");
+$("#bPlay").onclick = () => control(S.now && S.now.state === "playing" ? "pause" : "play");
+$("#qClear").onclick = () => control("clear");
+let volTimer;
+$("#vol").oninput = (e) => { clearTimeout(volTimer); volTimer = setTimeout(() => control("volume", e.target.value / 100), 150); };
+$("#bQueue").onclick = () => {
+  const d = $("#drawer"), open = d.hidden;
+  d.hidden = !open;
+  $("#bQueue").setAttribute("aria-expanded", String(open));
+};
+
+let lastArt = "";
+function paintBar() {
+  const n = S.now, c = n && n.current;
+  $("#npTitle").textContent = c ? c.title : "Nothing playing";
+  $("#npArtist").textContent = c ? c.artist : S.player ? "Search or open your library to play" : "Pick a speaker, then play something";
+  const art = $("#npArt");
+  if (c && c.thumb) { if (art.getAttribute("src") !== c.thumb) art.src = c.thumb; art.hidden = false; } else art.hidden = true;
+  const playing = n && n.state === "playing";
+  $("#bPlay").innerHTML = playing ? I.pause : I.play;
+  $("#bPrev").disabled = !(n && n.can_prev);
+  const dur = c && c.duration, pos = n && n.position;
+  $("#tNow").textContent = pos != null ? fmt(pos) : "0:00";
+  $("#tEnd").textContent = dur ? fmt(dur) : "0:00";
+  $("#fill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
+  if (n && n.volume != null && document.activeElement !== $("#vol")) $("#vol").value = Math.round(n.volume * 100);
+  if ((c && c.thumb || "") !== lastArt) { lastArt = (c && c.thumb) || ""; tint(lastArt); }
+  $("#qList").innerHTML = n && n.queue.length
+    ? n.queue.map((t) => `<div class="qrow">${t.thumb ? `<img src="${esc(t.thumb)}" alt="">` : ""}<div><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div></div>`).join("")
+      + (n.queue_total > n.queue.length ? `<p class="muted">and ${n.queue_total - n.queue.length} more</p>` : "")
+    : '<p class="muted">The queue is empty. Use + on any song to add it.</p>';
+}
+
+/* The page glow follows the cover colour. Falls back to the default lime if the image can't be read. */
+function tint(url) {
+  const root = document.documentElement.style;
+  if (!url) return root.setProperty("--glow", "221,255,71");
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    try {
+      const c = document.createElement("canvas"); c.width = c.height = 8;
+      const x = c.getContext("2d"); x.drawImage(img, 0, 0, 8, 8);
+      const d = x.getImageData(0, 0, 8, 8).data;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const m = Math.max(d[i], d[i + 1], d[i + 2]);
+        if (m < 60) continue;                 // skip near-black pixels
+        r += d[i]; g += d[i + 1]; b += d[i + 2]; n++;
+      }
+      if (n) root.setProperty("--glow", `${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)}`);
+    } catch { root.setProperty("--glow", "221,255,71"); }
+  };
+  img.onerror = () => root.setProperty("--glow", "221,255,71");
+  img.src = url;
+}
+
+let polling = false;
+async function pollNow() {
+  if (!S.player || polling) return;
+  polling = true;
+  try { S.now = await api("now?entity_id=" + encodeURIComponent(S.player)); paintBar(); }
+  catch { /* transient */ }
+  finally { polling = false; }
+}
+setInterval(pollNow, 2000);
+
+/* ───────── startup ───────── */
+$("#searchForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("#q").value.trim();
+  if (q) location.hash = "#/search/" + encodeURIComponent(q);
+});
+$("#player").addEventListener("change", (e) => {
+  S.player = e.target.value; localStorage.setItem("player", S.player); S.now = null; paintBar(); pollNow();
+});
+
+async function loadPlayers() {
+  try {
+    const [ps, health] = await Promise.all([api("players"), api("health")]);
+    const want = S.player || health.default_player || (ps[0] && ps[0].entity_id) || "";
+    S.player = ps.some((p) => p.entity_id === want) ? want : (ps[0] && ps[0].entity_id) || "";
+    $("#player").innerHTML = ps.map((p) => `<option value="${esc(p.entity_id)}" ${p.entity_id === S.player ? "selected" : ""}>${esc(p.name)}</option>`).join("")
+      || '<option value="">No speakers found</option>';
+    if (!health.base_url) toast("Set base_url in the app configuration before playing", true);
+  } catch (e) { toast("Couldn't load speakers: " + e.message, true); }
+}
+
+window.addEventListener("hashchange", route);
+(async () => {
+  await Promise.all([loadPlayers(), refreshStatus()]);
+  paintBar();
+  route();
+  pollNow();
+})();

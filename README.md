@@ -20,6 +20,16 @@ and play it on any HA speaker. Two parts:
    entity: media_player.shadetube
    ```
 
+## Spotify library (optional)
+The app's web UI can show your Spotify playlists, saved albums and liked songs and play them from matching YouTube Music recordings.
+It uses Spotify's official login (PKCE), not the unofficial web-player cookie method.
+
+1. Create an app at <https://developer.spotify.com/dashboard>. Redirect URI: `http://127.0.0.1:8099/callback`. Tick **Web API**.
+2. Paste its Client ID into the app option `spotify_client_id`, save, restart the app.
+3. In the web UI open **Spotify**, click **Connect Spotify**, approve, then copy the address of the page that fails to load and paste it back.
+
+Spotify's limits for new developer apps: the app owner needs Premium, up to five authorised users, and only playlists you own or collaborate on return their tracks.
+
 ## Use from automations
 ```yaml
 service: media_player.play_media

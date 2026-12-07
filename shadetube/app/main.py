@@ -1,4 +1,4 @@
-"""ShadeTube backend: YouTube Music search, Spotify library (web-player channel, no Premium),
+"""SpotTube backend: YouTube Music search, Spotify library (web-player channel, no Premium),
 a per-speaker queue, and an audio proxy for Home Assistant media players."""
 import asyncio
 import functools
@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from ytmusicapi import YTMusic
 
-from spotify_web import ApiError, AuthError, SpotifyWeb
+from spotify_web import ApiError, AuthError, SpotifyWeb, parse_home, summarize_home
 
 
 def env(name: str) -> str:
@@ -257,7 +257,7 @@ async def lifespan(_: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="ShadeTube for Home Assistant", lifespan=lifespan)
+app = FastAPI(title="SpotTube for Home Assistant", lifespan=lifespan)
 
 
 # ───────────────────────── Basic API ─────────────────────────
@@ -274,7 +274,7 @@ async def players():
     return [
         {"entity_id": s["entity_id"], "name": s["attributes"].get("friendly_name", s["entity_id"])}
         for s in r.json()
-        if s["entity_id"].startswith("media_player.") and s["entity_id"] != "media_player.shadetube"
+        if s["entity_id"].startswith("media_player.") and not s["attributes"].get("target_player")
     ]
 
 
@@ -515,10 +515,32 @@ async def ha_timezone() -> str:
     return _tz_cache["v"]
 
 
+_home_logged = {"done": False}
+
+
 @app.get("/api/spotify/home")
 @sp_guard
-async def sp_home():
-    return await sp.home(await ha_timezone())
+async def sp_home(debug: bool = False):
+    data = await sp.home_data(await ha_timezone())
+    summary = summarize_home(data)
+    if debug:
+        return summary
+    if not _home_logged["done"]:  # once per start: what Spotify's home feed held, for diagnosing missing shelves
+        _home_logged["done"] = True
+        print("SpotTube: Spotify home feed sections:", json.dumps(summary), flush=True)
+    return parse_home(data)
+
+
+@app.get("/api/spotify/new-releases")
+@sp_guard
+async def sp_new_releases():
+    return await sp.whats_new()
+
+
+@app.get("/api/spotify/upcoming")
+@sp_guard
+async def sp_upcoming():
+    return await sp.upcoming()
 
 
 @app.get("/api/spotify/playlists")

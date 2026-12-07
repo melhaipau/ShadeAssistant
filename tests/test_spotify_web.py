@@ -174,5 +174,28 @@ async def run():
     check("cookie sent as sp_dc", any("sp_dc=" + v in (c[2] or {}).get("Cookie", "") for c in CALLS if c[0] == "GET" and c[1].startswith(sw.TOKEN_URL)))
 
 asyncio.run(run())
+w = sw
+check("release_date day", w.release_date({"isoString": "2026-10-03T00:00:00Z", "precision": "DAY"}) == "2026-10-03")
+check("release_date year", w.release_date({"isoString": "2026-10-03T00:00:00Z", "precision": "YEAR"}) == "2026")
+check("release_date parts", w.release_date({"year": 2026, "month": 5, "day": 2}) == "2026-05-02")
+check("release_type by track count", w.release_type("", 2) == "Single" and w.release_type("", 5) == "EP" and w.release_type("", 12) == "Album")
+check("iso_to_unix", w.iso_to_unix("2026-01-01T00:00:00Z") == 1767225600)
+album = {"__typename": "Album", "uri": "spotify:album:abc", "name": "Night", "type": "SINGLE",
+         "artists": {"items": [{"profile": {"name": "Ada"}}]},
+         "coverArt": {"sources": [{"url": "http://x/i.jpg", "width": 300}]},
+         "date": {"isoString": "2026-12-01T00:00:00Z", "precision": "DAY"}}
+feed = {"whatsNewFeedItems": {"items": [{"content": {"data": album}}, {"content": {"data": {"__typename": "Episode"}}}, {"content": {"data": album}}]}}
+got = w.parse_whats_new(feed)
+check("whats new: albums only, deduped", len(got) == 1 and got[0]["id"] == "abc" and got[0]["date"] == "2026-12-01" and got[0]["type"] == "Single")
+au = {"profile": {"name": "Ada"}, "preReleaseV2": {"data": {"__typename": "Album", "uri": "spotify:album:zzz", "name": "Soon",
+      "preReleaseEndDateTime": {"isoString": "2027-01-09T00:00:00Z"}}}}
+pr = w.parse_prerelease(au)
+check("pre-release parsed", bool(pr) and pr["title"] == "Soon" and pr["date"] == "2027-01-09" and pr["artist"] == "Ada")
+check("no pre-release -> None", w.parse_prerelease({"profile": {"name": "Ada"}}) is None)
+sh = {"home": {"sectionContainer": {"sections": {"items": [{"data": {"title": {"transformedLabel": "Made for you"}},
+      "sectionItems": {"items": [{"content": {"data": {"__typename": "Playlist"}}}]}}]}}}}
+check("home summary", w.summarize_home(sh)[0]["types"] == {"Playlist": 1})
+
 print("\n%d failure(s)" % failures)
 sys.exit(1 if failures else 0)
+

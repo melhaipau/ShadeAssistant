@@ -17,6 +17,7 @@ import os
 import re
 import struct
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -39,8 +40,11 @@ BUILTIN_HASHES = {
     "fetchLibraryTracks": "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240",
     "getAlbum": "6a74b456cd1735c9193d9e8ec8cc5184cad7ce13572210315229db3975964361",
     "home": "76243c78b0e20ecdbe41b794dec8cbe73f75e585b0a7201b8d2e84578412847a",
+    "queryWhatsNewFeed": "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e",
+    "queryArtistOverview": "7f86ff63e38c24973a2842b672abe44c910c1973978dc8a4a0cb648edef34527",
 }
 HEAL_INTERVAL = 600  # seconds between web-player scans for the same operation
+UPCOMING_TTL = 12 * 3600  # an artist is asked again after this long
 
 
 class AuthError(Exception):
@@ -156,6 +160,106 @@ def last_segment(uri: str) -> str:
     return uri.rsplit(":", 1)[-1]
 
 
+def iso_to_unix(iso: str) -> int:
+    try:
+        return int(datetime.fromisoformat((iso or "").replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return 0
+
+
+def release_date(date) -> str:
+    """{isoString} or {year, month, day, precision} -> "2026-10-03" / "2026-10" / "2026"."""
+    if not isinstance(date, dict):
+        return ""
+    iso, precision = date.get("isoString") or "", date.get("precision") or ""
+    if len(iso) >= 10:
+        return iso[:4] if precision == "YEAR" else iso[:7] if precision == "MONTH" else iso[:10]
+    y, m, d = (date.get(k) or 0 for k in ("year", "month", "day"))
+    if not isinstance(y, int) or y <= 0:
+        return ""
+    if 1 <= m <= 12 and 1 <= d <= 31 and precision not in ("YEAR", "MONTH"):
+        return f"{y:04d}-{m:02d}-{d:02d}"
+    if 1 <= m <= 12 and precision != "YEAR":
+        return f"{y:04d}-{m:02d}"
+    return f"{y:04d}"
+
+
+def release_type(kind: str, tracks: int = 0) -> str:
+    kind = (kind or "").upper()
+    if kind in ("SINGLE", "EP", "COMPILATION", "ALBUM"):
+        return kind.title() if kind != "EP" else "EP"
+    return "Single" if 1 <= tracks <= 3 else "EP" if 4 <= tracks <= 6 else "Album"
+
+
+def parse_release(d: dict) -> dict | None:
+    """An album/release object (feed item, overview) -> a card for the UI."""
+    uri = d.get("uri") or ""
+    if not uri.startswith("spotify:album:") or not d.get("name"):
+        return None
+    tracks = ((d.get("tracks") or d.get("tracksV2") or {}).get("totalCount")) or 0
+    date = release_date(d.get("date")) or release_date(d.get("releaseDate"))
+    return {"kind": "album", "id": last_segment(uri), "title": d["name"].strip(), "artist": _artists(d.get("artists")),
+            "image": pick_image((d.get("coverArt") or {}).get("sources")), "date": date,
+            "type": release_type(d.get("type"), tracks)}
+
+
+def parse_whats_new(data: dict) -> list[dict]:
+    out, seen = [], set()
+    for it in ((data.get("whatsNewFeedItems") or {}).get("items")) or []:
+        content = it.get("content") or {}
+        d = content.get("data") or {}
+        tn = d.get("__typename")
+        if tn != "Album" and not (not tn and content.get("__typename") == "AlbumResponseWrapper"):
+            continue  # episodes, chapters
+        r = parse_release(d)
+        if r and r["id"] not in seen:
+            seen.add(r["id"])
+            out.append(r)
+    return out
+
+
+def parse_prerelease(au: dict) -> dict | None:
+    """artistUnion -> its announced (not yet released) album, with the ISO release time. None when there is none."""
+    uri = name = iso = ""
+    cover = artists = kind = None
+    v2 = (au.get("preReleaseV2") or {}).get("data")
+    if isinstance(v2, dict) and v2.get("__typename") in ("Album", "", None):
+        uri, name, kind = v2.get("uri") or "", (v2.get("name") or "").strip(), v2.get("type")
+        cover, artists = (v2.get("coverArt") or {}).get("sources"), v2.get("artists")
+        iso = (v2.get("preReleaseEndDateTime") or {}).get("isoString") or ""
+    if not uri:  # the older field: a spotify:prerelease: page
+        pre = au.get("preRelease") or {}
+        content = pre.get("preReleaseContent") or {}
+        if pre and content:
+            uri = pre.get("uri") or content.get("uri") or ""
+            name, kind = (content.get("name") or "").strip(), content.get("type")
+            cover, artists = (content.get("coverArt") or {}).get("sources"), content.get("artists")
+            iso = (pre.get("releaseDate") or {}).get("isoString") or ""
+    if not uri or not name or len(iso) < 10:
+        return None
+    return {"kind": "album" if uri.startswith("spotify:album:") else "prerelease",
+            "id": last_segment(uri) if uri.startswith("spotify:album:") else "",
+            "title": name, "artist": _artists(artists) or (au.get("profile") or {}).get("name") or "",
+            "image": pick_image(cover), "date": iso[:10], "at": iso, "type": release_type(kind)}
+
+
+def summarize_home(data: dict) -> list[dict]:
+    """What the home feed holds, for diagnosing missing shelves: each section's title and the item types in it."""
+    out = []
+    sections = ((((data.get("home") or {}).get("sectionContainer") or {}).get("sections") or {}).get("items")) or []
+    for sec in sections:
+        kinds: dict[str, int] = {}
+        for it in ((sec.get("sectionItems") or {}).get("items")) or []:
+            c = it.get("content") or {}
+            d = c.get("data") or {}
+            k = d.get("__typename") or c.get("__typename") or "?"
+            kinds[k] = kinds.get(k, 0) + 1
+        title = label_text((sec.get("data") or {}).get("title"))
+        raw = (sec.get("data") or {}).get("title")
+        out.append({"title": title or "(untitled)", "raw_title": raw if not title else None, "types": kinds})
+    return out
+
+
 def plain_text(markup: str) -> str:
     """Playlist descriptions carry HTML; cards want one plain line."""
     return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]*>", "", markup or ""))).strip()
@@ -245,6 +349,10 @@ class SpotifyWeb:
         self._token_lock = asyncio.Lock()
         self._heal_lock = asyncio.Lock()
         self._last_heal: dict[str, float] = {}
+        self.cache_path = os.path.join(os.path.dirname(path) or ".", "spotify_cache.json")
+        self.scan: dict = {"artists": {}, "scanned_at": 0}
+        self.scanning = False
+        self._task: asyncio.Task | None = None
         self._load()
 
     # --- storage ---
@@ -256,12 +364,24 @@ class SpotifyWeb:
             return
         self.sp_dc, self.name = j.get("sp_dc", ""), j.get("name", "")
         self.hashes.update({k: v for k, v in (j.get("hashes") or {}).items() if k in BUILTIN_HASHES})
+        try:
+            with open(self.cache_path) as f:
+                self.scan = json.load(f)
+        except (OSError, ValueError):
+            pass
 
     def _save(self) -> None:
         learned = {k: v for k, v in self.hashes.items() if BUILTIN_HASHES.get(k) != v}
         with open(self.path, "w") as f:
             json.dump({"sp_dc": self.sp_dc, "name": self.name, "hashes": learned}, f)
         os.chmod(self.path, 0o600)
+
+    def _save_cache(self) -> None:
+        try:
+            with open(self.cache_path, "w") as f:
+                json.dump(self.scan, f)
+        except OSError:
+            pass
 
     @property
     def connected(self) -> bool:
@@ -283,7 +403,9 @@ class SpotifyWeb:
 
     def logout(self) -> None:
         self.sp_dc, self.name, self.token, self.expires_ms = "", "", "", 0
+        self.scan = {"artists": {}, "scanned_at": 0}
         self._save()
+        self._save_cache()
 
     # --- http ---
     @staticmethod
@@ -463,7 +585,7 @@ class SpotifyWeb:
         self.name = p.get("name") or p.get("username") or self.name
         return self.name
 
-    async def _library(self, kind: str, flatten: bool = False) -> list[dict]:
+    async def _library(self, kind: str, flatten: bool = False) -> list[tuple[dict, dict]]:
         """Walk libraryV3 pages (50 each, at most 20) -> the `item.data` objects."""
         out, offset = [], 0
         for _ in range(20):
@@ -473,10 +595,10 @@ class SpotifyWeb:
             if not items:
                 break
             for e in items:
-                wrap = e.get("item") or {}
-                d = wrap.get("data")
+                d = (e.get("item") or {}).get("data")
                 if isinstance(d, dict):
-                    out.append(d)
+                    out.append((d, {"pinned": e.get("pinned") is True,
+                                    "played": iso_to_unix((e.get("playedAt") or {}).get("isoString"))}))
             offset += len(items)
             if offset >= (lib.get("totalCount") or 0):
                 break
@@ -484,7 +606,7 @@ class SpotifyWeb:
 
     async def playlists(self) -> list[dict]:
         out, seen = [], set()
-        for d in await self._library("Playlists", flatten=True):
+        for d, meta in await self._library("Playlists", flatten=True):
             if d.get("__typename") != "Playlist" or not d.get("uri"):
                 continue  # folders and Liked Songs are handled elsewhere
             pid = last_segment(d["uri"])
@@ -494,12 +616,12 @@ class SpotifyWeb:
             srcs = ((d.get("images") or {}).get("items") or [{}])[0].get("sources")
             owner = ((d.get("ownerV2") or {}).get("data") or {}).get("name")
             out.append({"id": pid, "name": d.get("name") or "Untitled", "owner": owner,
-                        "image": pick_image(srcs), "count": None})
+                        "image": pick_image(srcs), "count": None, **meta})
         return out
 
     async def albums(self) -> list[dict]:
         out, seen = [], set()
-        for d in await self._library("Albums"):
+        for d, meta in await self._library("Albums"):
             if not d.get("uri"):
                 continue
             aid = last_segment(d["uri"])
@@ -509,7 +631,7 @@ class SpotifyWeb:
             date = d.get("date") or {}
             year = (date.get("isoString") or "")[:4] or (str(date["year"]) if date.get("year") else "")
             out.append({"id": aid, "name": d.get("name") or "Untitled", "artist": _artists(d.get("artists")),
-                        "image": pick_image((d.get("coverArt") or {}).get("sources")), "year": year, "count": None})
+                        "image": pick_image((d.get("coverArt") or {}).get("sources")), "year": year, "count": None, **meta})
         return out
 
     async def liked(self, offset: int = 0) -> dict:
@@ -573,10 +695,76 @@ class SpotifyWeb:
                 break
         return {**meta, "tracks": tracks}
 
-    async def home(self, time_zone: str = "UTC") -> list[dict]:
-        """The personalised home feed (Made For You, Jump back in, Recently played, Daily Mixes...)."""
-        data = await self.query("home", {
+    async def home_data(self, time_zone: str = "UTC") -> dict:
+        return await self.query("home", {
             "homeEndUserIntegration": "INTEGRATION_WEB_PLAYER", "timeZone": time_zone, "sp_t": "", "facet": "",
             "sectionItemsLimit": 10, "includeEpisodeContentRatingsV2": False,
         }, accept_language="en,en;q=0.8")
-        return parse_home(data)
+
+    async def home(self, time_zone: str = "UTC") -> list[dict]:
+        """The personalised home feed (Made For You, Jump back in, Recently played, Daily Mixes...)."""
+        return parse_home(await self.home_data(time_zone))
+
+    # --- New releases (the What's New feed of the artists you follow) ---
+    async def whats_new(self, days: int = 14, limit: int = 40) -> list[dict]:
+        vars_ = {"offset": 0, "limit": limit, "onlyUnPlayedItems": False, "includedContentTypes": ["ALBUM"],
+                 "includeEpisodeContentRatingsV2": False}
+        try:
+            data = await self.query("queryWhatsNewFeed", vars_)
+        except ApiError as e:
+            if e.status != 400:
+                raise
+            vars_["includedContentTypes"] = []  # a document that no longer takes the filter: the parser keeps the albums
+            data = await self.query("queryWhatsNewFeed", vars_)
+        cutoff = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
+        recent = [r for r in parse_whats_new(data) if len(r["date"]) == 10 and r["date"] >= cutoff]
+        recent.sort(key=lambda r: r["date"], reverse=True)
+        return recent[:20]
+
+    # --- Coming soon (announced releases of the artists you follow) ---
+    async def artists(self) -> list[dict]:
+        out, seen = [], set()
+        for d, _ in await self._library("Artists"):
+            uri = d.get("uri") or ""
+            name = (d.get("profile") or {}).get("name") or d.get("name")
+            if uri.startswith("spotify:artist:") and name and uri not in seen:
+                seen.add(uri)
+                out.append({"uri": uri, "name": name})
+        return out
+
+    async def _scan_upcoming(self) -> None:
+        """Ask each followed artist's overview for an announced release. Slow on purpose (one at a time, cached 12 h)."""
+        try:
+            for a in (await self.artists())[:40]:
+                ent = self.scan["artists"].get(a["uri"])
+                if ent and time.time() - ent["at"] < UPCOMING_TTL:
+                    continue
+                try:
+                    data = await self.query("queryArtistOverview", {"uri": a["uri"], "locale": "", "preReleaseV2": True})
+                except ApiError as e:
+                    if e.status == 429:
+                        break
+                    continue
+                self.scan["artists"][a["uri"]] = {"at": time.time(), "release": parse_prerelease(data.get("artistUnion") or {})}
+                self._save_cache()
+                await asyncio.sleep(0.4)
+            self.scan["scanned_at"] = time.time()
+            self._save_cache()
+        except (AuthError, ApiError, httpx.HTTPError):
+            pass
+        finally:
+            self.scanning = False
+
+    async def upcoming(self) -> dict:
+        today = datetime.now(timezone.utc).date().isoformat()
+        seen, items = set(), []
+        for ent in self.scan.get("artists", {}).values():
+            r = ent.get("release")
+            if r and r["date"] >= today and (r["title"], r["artist"]) not in seen:
+                seen.add((r["title"], r["artist"]))
+                items.append(r)
+        items.sort(key=lambda r: r["date"])
+        if not self.scanning and time.time() - self.scan.get("scanned_at", 0) > UPCOMING_TTL:
+            self.scanning = True
+            self._task = asyncio.create_task(self._scan_upcoming())
+        return {"items": items[:20], "scanning": self.scanning}

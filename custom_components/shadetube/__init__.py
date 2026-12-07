@@ -1,4 +1,4 @@
-"""ShadeTube: YouTube Music for Home Assistant speakers."""
+"""SpotTube: YouTube Music for Home Assistant speakers."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -31,7 +31,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def _search(call: ServiceCall) -> dict:
         urls = list(hass.data[DOMAIN]["urls"].values())
         if not urls:
-            raise HomeAssistantError("ShadeTube is not configured")
+            raise HomeAssistantError("SpotTube is not configured")
         session = async_get_clientsession(hass)
         try:
             async with session.get(
@@ -40,7 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 resp.raise_for_status()
                 return {"results": await resp.json()}
         except Exception as err:
-            raise HomeAssistantError(f"ShadeTube search failed: {err}") from err
+            raise HomeAssistantError(f"SpotTube search failed: {err}") from err
 
     if not hass.services.has_service(DOMAIN, "search"):
         hass.services.async_register(

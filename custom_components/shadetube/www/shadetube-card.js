@@ -1,7 +1,7 @@
-/* ShadeTube Lovelace card. Config:  type: custom:shadetube-card / entity: media_player.shadetube */
+/* SpotTube Lovelace card. Config:  type: custom:shadetube-card / entity: media_player.shadetube */
 class ShadeTubeCard extends HTMLElement {
   setConfig(config) {
-    if (!config.entity) throw new Error("Set 'entity' to your ShadeTube media player");
+    if (!config.entity) throw new Error("Set 'entity' to your SpotTube media player");
     this._config = config;
     if (this._root) return;
     this._root = this.attachShadow({ mode: "open" });
@@ -90,4 +90,4 @@ class ShadeTubeCard extends HTMLElement {
 }
 customElements.define("shadetube-card", ShadeTubeCard);
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "shadetube-card", name: "ShadeTube", description: "Search and play YouTube Music on your speakers" });
+window.customCards.push({ type: "shadetube-card", name: "SpotTube", description: "Search and play YouTube Music on your speakers" });

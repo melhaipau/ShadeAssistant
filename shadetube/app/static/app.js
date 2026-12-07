@@ -170,31 +170,80 @@ const feedCard = (c) => {
   return `<a class="tile ${liked ? "liked" : ""}" href="${href}">${cv}<b>${esc(c.title)}</b><span>${esc(c.subtitle)}</span></a>`;
 };
 
+/* Small cache so going back to Home doesn't refetch everything. */
+S.cache = {};
+async function cached(path) {
+  const hit = S.cache[path];
+  if (hit && Date.now() - hit.at < HOME_TTL) return hit.data;
+  const data = await api(path);
+  S.cache[path] = { at: Date.now(), data };
+  return data;
+}
+
+function when(date) {
+  if (!date || date.length !== 10) return date || "";
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const days = Math.round((new Date(date + "T00:00:00") - today) / 864e5);
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  if (days === -1) return "Yesterday";
+  if (days < 0 && days > -14) return `${-days} days ago`;
+  if (days > 1 && days < 14) return `in ${days} days`;
+  return new Date(date + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+const releaseTile = (r) => {
+  const sub = [r.artist, r.type, when(r.date)].filter(Boolean).join(" · ");
+  const inner = `${cover(r.image)}<b>${esc(r.title)}</b><span>${esc(sub)}</span>`;
+  return r.kind === "album" && r.id ? `<a class="tile" href="#/album/${esc(r.id)}">${inner}</a>` : `<div class="tile">${inner}</div>`;
+};
+
+/* The quick-access grid: Liked Songs, what's pinned on Spotify, what you played last, then your playlists. */
+function quickItems(lib) {
+  const all = [...lib.playlists.map((p) => ({ ...p, kind: "playlist" })), ...lib.albums.map((a) => ({ ...a, kind: "album" }))];
+  const out = [{ kind: "liked", id: "liked", name: "Liked Songs" }], seen = new Set(["liked"]);
+  const push = (x) => { const k = x.kind + x.id; if (out.length < 8 && !seen.has(k)) { seen.add(k); out.push(x); } };
+  all.filter((x) => x.pinned).forEach(push);
+  all.filter((x) => x.played).sort((a, b) => b.played - a.played).forEach(push);
+  lib.playlists.forEach((p) => push({ ...p, kind: "playlist" }));
+  return out;
+}
+const quickGrid = (lib) => `<div class="quick">${quickItems(lib).map((x) => {
+  const href = x.kind === "liked" ? "#/liked" : `#/${x.kind}/${esc(x.id)}`;
+  const cv = x.kind === "liked" ? `<div class="cv liked">${I.heart}</div>` : `<div class="cv" ${x.image ? `style="background-image:url('${esc(x.image)}')"` : ""}></div>`;
+  return `<a class="qt" href="${href}">${cv}<b>${esc(x.name)}</b></a>`;
+}).join("")}</div>`;
+
 async function viewHome() {
+  const token = (S.homeToken = (S.homeToken || 0) + 1);
+  const live = () => token === S.homeToken && (location.hash || "#/home") === "#/home";
+  const put = (id, html) => { if (live()) { const el = $(id); if (el) el.innerHTML = html; } };
+  const shelf = (title, tiles) => tiles ? `<h2>${esc(title)}</h2><div class="shelf">${tiles}</div>` : "";
   let html = `<h1>${greeting()}</h1>`;
   if (!S.sp.connected) {
-    html += `<div class="note"><b>Search above to play anything from YouTube Music.</b>
+    $("#view").innerHTML = html + `<div class="note"><b>Search above to play anything from YouTube Music.</b>
       <p class="muted">Want your own playlists and albums here too? Connect Spotify. A free account works.</p>
       <a class="btn pri" href="#/connect">Set up Spotify</a></div>`;
-    $("#view").innerHTML = html;
     return;
   }
-  let shelves = null, warn = "";
-  try {
-    if (!S.home || Date.now() - S.homeAt > HOME_TTL) { S.home = await api("spotify/home"); S.homeAt = Date.now(); }
-    shelves = S.home;
-  } catch (e) { warn = e.message; }
-  if (shelves && shelves.length) {
-    html += shelves.map((s) => `<h2>${esc(s.title)}</h2><div class="shelf">${s.items.map(feedCard).join("")}</div>`).join("");
-  } else {
-    const lib = await library();
-    html += `<div class="grid">
-      <a class="tile liked" href="#/liked"><div class="cover">${I.heart.replace("<svg", '<svg width="56" height="56"')}</div><b>Liked songs</b><span>Everything you've saved</span></a>
-      ${lib.playlists.slice(0, 5).map(plTile).join("")}</div>`;
-    if (lib.albums.length) html += `<h2>Your albums</h2><div class="grid">${lib.albums.slice(0, 12).map(alTile).join("")}</div>`;
-    if (warn) html += `<p class="muted">Your Spotify home feed isn't available right now (${esc(warn)}).</p>`;
-  }
-  $("#view").innerHTML = html;
+  $("#view").innerHTML = html + '<div id="hQuick"></div><div id="hNew"></div><div id="hSoon"></div><div id="hFeed"></div><div id="hAlbums"></div><div id="hNote"></div>';
+  const fail = (what) => (e) => put("#hNote", `<p class="muted">${esc(what)} isn't available right now (${esc(e.message)}).</p>` + ((live() && $("#hNote")) ? $("#hNote").innerHTML : ""));
+
+  library().then((lib) => {
+    put("#hQuick", quickGrid(lib));
+    put("#hAlbums", shelf("Your albums", lib.albums.slice(0, 15).map(alTile).join("")));
+  }).catch(fail("Your library"));
+
+  cached("spotify/new-releases").then((r) => put("#hNew", shelf("New releases", r.map(releaseTile).join("")))).catch(fail("New releases"));
+
+  const soon = (tries = 0) => cached("spotify/upcoming").then((u) => {
+    put("#hSoon", shelf("Coming soon", u.items.map(releaseTile).join("")));
+    if (u.scanning && live() && tries < 8) { delete S.cache["spotify/upcoming"]; setTimeout(() => live() && soon(tries + 1), 10000); }
+  }).catch(fail("Coming soon"));
+  soon();
+
+  cached("spotify/home").then((shelves) => put("#hFeed", shelves.map((s) => shelf(s.title, s.items.map(feedCard).join(""))).join("")))
+    .catch(fail("Spotify's own shelves (Made for you and more)"));
 }
 
 async function viewSearch(q) {

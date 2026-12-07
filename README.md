@@ -1,4 +1,4 @@
-# ShadeTube for Home Assistant
+# SpotTube for Home Assistant
 
 A Home Assistant take on [ShadeTube](https://github.com/shadesofdeath/ShadeTube): search YouTube Music
 and play it on any HA speaker. Two parts:
@@ -10,10 +10,10 @@ and play it on any HA speaker. Two parts:
 
 ## Install
 
-1. **Add-on**: Settings → Add-ons → Add-on Store → ⋮ → Repositories → add this repo's URL. Install **ShadeTube**.
+1. **Add-on**: Settings → Add-ons → Add-on Store → ⋮ → Repositories → add this repo's URL. Install **SpotTube**.
    In *Configuration* set `base_url` to the address your speakers use to reach HA, e.g. `http://192.168.1.10:8099`. Start it.
 2. **Integration**: copy `custom_components/shadetube` into `/config/custom_components/` (or add the repo to HACS as a custom repository), restart HA.
-   Settings → Devices & services → Add integration → **ShadeTube**. Enter the same URL and pick your speaker.
+   Settings → Devices & services → Add integration → **SpotTube**. Enter the same URL and pick your speaker.
 3. **Card**: the card loads automatically. Add it to a dashboard:
    ```yaml
    type: custom:shadetube-card
@@ -32,10 +32,14 @@ and used against Spotify's internal Pathfinder API. No developer app, no Premium
 Notes: this isn't an official Spotify feature and breaks Spotify's terms; it can stop working when Spotify changes things
 (the app re-learns query hashes and the rotating signing secret on its own, but not every change). The cookie is a login for your
 account, stored in the app's private `/data` folder. Changing your Spotify password signs it out.
-The signing secret is read at runtime from the ShadeTube author's published list, with a built-in fallback.
+The signing secret is read at runtime from the SpotTube author's published list, with a built-in fallback.
 Playlist track counts aren't shown (the library list doesn't include them).
-The Home page shows your Spotify home shelves (Made For You, Daily Mixes, Recently played...) when Spotify returns them,
-and falls back to your library when it doesn't.
+The Home page mirrors ShadeTube's: a grid of Liked Songs, pinned and recently played playlists/albums on top, then
+**New releases** (last two weeks, from artists you follow), **Coming soon** (announced releases; the first load scans your
+followed artists in the background and fills in over a minute or two, then refreshes every 12 hours), Spotify's own shelves
+(Made For You, Daily Mixes...) when Spotify returns them for your account, and **Your albums**.
+If a shelf is missing, open `<addon-url>/api/spotify/home?debug=true` to see exactly which sections Spotify sent; the add-on
+log also prints this once per start.
 
 Tests for the Spotify client run offline: `python3 tests/test_spotify_web.py`.
 

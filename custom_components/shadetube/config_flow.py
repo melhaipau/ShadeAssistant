@@ -27,7 +27,7 @@ class ShadeTubeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(DOMAIN)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title="ShadeTube", data={CONF_URL: url, CONF_PLAYER: user_input[CONF_PLAYER]}
+                    title="SpotTube", data={CONF_URL: url, CONF_PLAYER: user_input[CONF_PLAYER]}
                 )
         schema = vol.Schema({
             vol.Required(CONF_URL, default="http://homeassistant.local:8099"): str,

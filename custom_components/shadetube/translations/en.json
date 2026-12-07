@@ -2,12 +2,12 @@
   "config": {
     "step": {
       "user": {
-        "title": "ShadeTube",
-        "description": "Use the address of the ShadeTube add-on as your speakers can reach it, and pick the speaker to play on.",
+        "title": "SpotTube",
+        "description": "Use the address of the SpotTube add-on as your speakers can reach it, and pick the speaker to play on.",
         "data": { "url": "Add-on URL", "player": "Speaker" }
       }
     },
     "error": { "cannot_connect": "Could not reach the add-on at that address." },
-    "abort": { "already_configured": "ShadeTube is already set up." }
+    "abort": { "already_configured": "SpotTube is already set up." }
   }
 }

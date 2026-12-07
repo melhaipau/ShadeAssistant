@@ -171,7 +171,7 @@ class ShadeTubePlayer(MediaPlayerEntity):
                 resp.raise_for_status()
                 return await resp.json()
         except Exception as err:
-            raise HomeAssistantError(f"ShadeTube search failed: {err}") from err
+            raise HomeAssistantError(f"SpotTube search failed: {err}") from err
 
     async def _play(self, track: dict) -> None:
         self._current = track

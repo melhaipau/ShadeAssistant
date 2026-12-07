@@ -128,3 +128,11 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 .qhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .row.now{background:var(--s2)}
 .row.now .t b{color:var(--accent)}
+
+.quick{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-bottom:6px}
+.qt{display:flex;align-items:center;gap:12px;min-width:0;background:var(--s2);border-radius:10px;overflow:hidden;padding-right:12px}
+.qt:hover{background:var(--s3)}
+.qt .cv{width:56px;height:56px;flex:none;background:var(--s3) center/cover no-repeat;display:grid;place-items:center}
+.qt .cv.liked{background:linear-gradient(135deg,#ddff47,#6fa300);color:var(--accent-ink)}
+.qt .cv svg{width:24px;height:24px}
+.qt b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}

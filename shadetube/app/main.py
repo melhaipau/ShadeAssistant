@@ -146,6 +146,10 @@ class Room:
         self.started = 0.0
         self.last_state: str | None = None
         self.last_pos = 0.0
+        self.played = 0.0      # seconds the speaker has been seen playing this track
+        self.tick = 0.0        # when the watcher last looked at this room
+        self.seen = False      # has the speaker been seen playing this track
+        self.last_note = ""
 
 
 rooms: dict[str, Room] = {}
@@ -218,6 +222,7 @@ async def start_track(entity_id: str, room: Room, track: dict) -> None:
     room.current = track
     room.started = time.monotonic()
     room.last_state, room.last_pos = None, 0.0
+    room.played, room.tick, room.seen = 0.0, time.monotonic(), False
 
 
 async def advance(entity_id: str, room: Room) -> None:
@@ -229,6 +234,15 @@ async def advance(entity_id: str, room: Room) -> None:
     else:
         room.current = None
         await ha_call("media_stop", {"entity_id": entity_id})
+
+
+LIVE = ("playing", "buffering")
+STOPPED = ("idle", "off", "standby")
+END_SLACK = 25  # a song counts as finished when it got within this many seconds of its length
+
+
+def _log(msg: str) -> None:
+    print(f"SpotTube watcher: {msg}", flush=True)
 
 
 async def watcher() -> None:
@@ -243,18 +257,40 @@ async def watcher() -> None:
                 if not st:
                     continue
                 state = st["state"]
-                if state == "playing":
+                now = time.monotonic()
+                dt = min(now - room.tick, 6.0) if room.tick else 0.0
+                room.tick = now
+                dur = room.current.get("duration")
+                if state in LIVE:
+                    room.seen = True
+                    room.played += dt
                     p = _position(st)
-                    room.last_pos = p if p is not None else time.monotonic() - room.started
-                elif room.last_state == "playing" and state in ("idle", "off", "standby"):
-                    dur = room.current.get("duration")
-                    ended = room.last_pos >= dur - 12 if dur else time.monotonic() - room.started > 30
+                    if p is not None:
+                        room.last_pos = p
+                elif state == "paused":
+                    room.seen = True
+                if state != room.last_state:
+                    _log(f"{entity_id}: {room.last_state} -> {state} (pos {room.last_pos:.0f}s, played {room.played:.0f}s, length {dur}s)")
+                # Finished: the speaker went idle/off after playing, or sits paused right at the end.
+                stopped = state in STOPPED and room.seen
+                parked = state == "paused" and dur and room.last_pos >= dur - 2
+                if stopped or parked:
+                    progress = max(room.last_pos, room.played)
+                    ended = progress >= dur - END_SLACK if dur else room.played > 20
                     if ended:
+                        _log(f"{entity_id}: song finished ({progress:.0f}s of {dur}s), moving on")
+                        room.last_state = state
                         await advance(entity_id, room)
                         save_rooms()
+                        continue
+                    if room.last_state != state:
+                        _log(f"{entity_id}: stopped at {progress:.0f}s of {dur}s, not the end, so not moving on")
                 room.last_state = state
-            except Exception:
-                continue
+            except HTTPException as e:
+                _log(f"{entity_id}: couldn't start the next song: {e.detail}")
+                save_rooms()
+            except Exception as e:
+                _log(f"{entity_id}: error {e!r}")
 
 
 @asynccontextmanager
@@ -272,6 +308,14 @@ app = FastAPI(title="SpotTube for Home Assistant", lifespan=lifespan)
 @app.get("/api/health")
 async def health():
     return {"ok": True, "base_url": BASE_URL, "default_player": DEFAULT_PLAYER}
+
+
+@app.get("/api/debug/rooms")
+async def debug_rooms():
+    """What the watcher sees, for working out why a queue didn't move on."""
+    return {e: {"current": (r.current or {}).get("title"), "duration": (r.current or {}).get("duration"), "state": r.last_state,
+                "last_pos": round(r.last_pos), "played": round(r.played), "seen_playing": r.seen, "queued": len(r.queue)}
+            for e, r in rooms.items()}
 
 
 @app.get("/api/players")

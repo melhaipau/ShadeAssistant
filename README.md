@@ -96,3 +96,7 @@ with a smaller 480p picture, and shows "Tap to start the video" if the browser b
 and Video pages. When a song has a music video the page switches to a full-window video by itself, and it closes again when the next song has none.
 (Browsers only allow their own full screen after a tap, so this uses a window-sized view that needs no tap. If you've started the browser's
 full screen yourself, it also leaves it when a song has no video.) The exit button in the video's corner leaves it for the current song.
+
+## Changelog
+
+`shadetube/CHANGELOG.md` is what Home Assistant shows in Settings → Apps → SpotTube (Changelog) and when you update.

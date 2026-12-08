@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.2
+- Fixed: a song without a music video no longer leaves a frozen white screen when the video is full screen. The video screen now stays up and shows the cover with "No music video for this song", and the next song with a video carries on from there.
+- Auto full screen still closes by itself on a song with no video (it only leaves the browser's own full screen, started with the button, up for the cover, because closing that from code froze some tablets).
+- Video code no longer stops working if a device lacks a full screen feature.
+
 ## 0.10.1
 - Fixed: the next song in the queue now starts more reliably when a song ends. It no longer depends on the speaker reporting an exact position: it also counts how long the song has actually been playing, and handles speakers that go to idle, off or standby, or stop paused at the end.
 - The add-on log now says what it sees at the end of each song (lines starting "SpotTube watcher"), and `/api/debug/rooms` shows the current state, to help if a speaker still doesn't move on.

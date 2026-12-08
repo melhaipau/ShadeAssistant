@@ -608,12 +608,21 @@ function viewVideo() {
   syncVideo();
 }
 $("#vFull").innerHTML = '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+function exitFs() {
+  try { const f = document.exitFullscreen || document.webkitExitFullscreen; const r = f && f.call(document); if (r && r.catch) r.catch(() => {}); } catch { /* old WebView */ }
+}
+function enterFs(el) {
+  try {
+    const f = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!f) return toast("Full screen isn't available here", true);
+    const r = f.call(el); if (r && r.catch) r.catch(() => toast("Full screen isn't available here", true));
+  } catch { toast("Full screen isn't available here", true); }
+}
 $("#vFull").onclick = () => {
   const p = $("#vpanel");
-  if (p.classList.contains("full") && !document.fullscreenElement) { V.exited = true; applyAuto(); if (!V.open && !onVideoPage()) syncVideo(); return; }  // leave the window-sized view
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if ($("#vpanel").requestFullscreen) $("#vpanel").requestFullscreen().catch(() => toast("Full screen isn't available here", true));
-  else toast("Full screen isn't available here", true);
+  if (p.classList.contains("full") && !fsElement()) { V.exited = true; applyAuto(); if (!V.open && !onVideoPage()) syncVideo(); return; }  // leave the window-sized view
+  if (fsElement()) exitFs(); else enterFs(p);
 };
 $("#vid").addEventListener("dblclick", () => $("#vFull").click());
 $("#vPrev").innerHTML = I.prev; $("#vNext").innerHTML = I.next; $("#vPlay").innerHTML = I.play;
@@ -622,9 +631,10 @@ $("#vNext").onclick = () => control("next");
 $("#vPlay").onclick = () => control(S.now && S.now.state === "playing" ? "pause" : "play");
 /* In full screen the controls hide when the mouse is still. */
 let vIdle;
-const vWake = () => { const p = $("#vpanel"); p.classList.remove("idle"); clearTimeout(vIdle); if (document.fullscreenElement || p.classList.contains("full")) vIdle = setTimeout(() => p.classList.add("idle"), 3000); };
+const vWake = () => { const p = $("#vpanel"); p.classList.remove("idle"); clearTimeout(vIdle); if (fsElement() || p.classList.contains("full")) vIdle = setTimeout(() => p.classList.add("idle"), 3000); };
 $("#vpanel").addEventListener("mousemove", vWake); $("#vpanel").addEventListener("touchstart", vWake, { passive: true });
-document.addEventListener("fullscreenchange", () => { vWake(); if (!document.fullscreenElement) $("#vpanel").classList.remove("idle"); });
+const onFsChange = () => { vWake(); if (!fsElement()) $("#vpanel").classList.remove("idle"); syncVideo(); };
+document.addEventListener("fullscreenchange", onFsChange); document.addEventListener("webkitfullscreenchange", onFsChange);
 
 const onNowPage = () => (location.hash || "").startsWith("#/now");
 function viewNow() {
@@ -682,13 +692,22 @@ const nudge = (d) => { V.off = Math.round((V.off + d) * 10) / 10; try { localSto
 $("#vSyncM").onclick = () => nudge(-0.5);
 $("#vSyncP").onclick = () => nudge(0.5);
 
+/* A message over a dark screen with the song's cover, so the panel is never blank. */
+function vNote(c, text) {
+  const n = $("#vNone"); n.hidden = false; n.textContent = "";
+  if (c && c.thumb) { const img = document.createElement("img"); img.src = c.thumb; img.alt = ""; n.append(img); }
+  const d = document.createElement("div"); d.textContent = text; n.append(d);
+}
 async function syncVideo() {
+  try { await syncVideoInner(); } catch (e) { console.error("video sync", e); }
+}
+async function syncVideoInner() {
   const panel = $("#vpanel"), vid = $("#vid"), c = S.now && S.now.current;
   const page = onVideoPage();
   $("#bVideo").setAttribute("aria-pressed", V.open);
   $("#bVideo").classList.toggle("on", V.open);
   panel.classList.toggle("page", page);
-  const want = V.open || page || (V.auto && V.has === true && !V.exited);
+  const want = V.open || page || fsElement() === panel || (V.auto && V.has === true && !V.exited);  // never hide the element that is full screen
   panel.hidden = !(want && c);
   $("#vAuto").setAttribute("aria-pressed", V.auto); $("#vAuto").classList.toggle("on", V.auto);
   const e = $("#vEmpty"); if (e) e.hidden = !!c;
@@ -704,28 +723,28 @@ async function syncVideo() {
   if (V.key === key) return;
   V.key = key; V.vid = null; V.off = loadOff(); showOff(); V.has = null; V.exited = false; applyAuto();
   $("#vTitle").textContent = c.title + " · " + c.artist;
-  vid.removeAttribute("src"); vid.load();
-  $("#vNone").hidden = false; $("#vNone").textContent = "Looking for the music video…";
-  vid.hidden = true;
+  clearTimeout(V.dog);
+  vid.pause(); vid.hidden = true;  // the old picture goes away; a new source replaces it only once one is found
+  vNote(c, "Looking for the music video…");
   try {
     const q = new URLSearchParams({ id: c.id, title: c.title, artist: c.artist });
     if (c.duration) q.set("duration", c.duration);
     const info = await api("video/info?" + q);
     if (V.key !== key) return;
-    if (!info.video_id) { $("#vNone").textContent = "No music video found for this song."; V.has = false; applyAuto(); syncVideo(); return; }
+    if (!info.video_id) { vNote(c, "No music video for this song"); V.has = false; applyAuto(); syncVideo(); return; }
     V.vid = info.video_id; V.lite = false; V.has = true;
     loadVideo(vid); applyAuto(); syncVideo();
-  } catch (e) { if (V.key === key) { $("#vNone").textContent = "Couldn't load the video (" + e.message + ")."; V.has = false; applyAuto(); syncVideo(); } }
+  } catch (e) { if (V.key === key) { vNote(c, "Couldn't load the video (" + e.message + ")"); V.has = false; applyAuto(); syncVideo(); } }
 }
 
 /* Auto full screen: a window-sized view when the song has a video (needs no tap, unlike the browser's own full screen),
-   and it closes again when the song has none. A real full screen the user started is also left when a song has no video. */
+   and it closes again when the song has none. The browser's own full screen (started by a tap) stays up and shows the cover when a song has no video:
+   leaving it from code leaves some Android WebViews on a frozen white screen. */
 function applyAuto() {
   const p = $("#vpanel");
   if (!V.auto) { p.classList.remove("full"); return; }
   const full = V.has === true && !V.exited;
   p.classList.toggle("full", full);
-  if (V.has === false && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   vWake();
 }
 $("#vAuto").onclick = () => {

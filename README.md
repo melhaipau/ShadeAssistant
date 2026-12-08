@@ -76,9 +76,8 @@ confident match is found you'll get a message instead of a wrong song being like
 
 The video button in the player bar opens a small panel with the song's official music video. The sound still plays on your
 speaker; the video is silent and the page keeps it on the speaker's position. The add-on finds the video through YouTube Music
-(the song's linked video, else a search) and streams it from YouTube through the add-on at up to 720p. Music videos often have
-an intro the audio version lacks, so there are **− / +** buttons to nudge the video by half a second; the offset is remembered per song
-in that browser. Songs without a music video show "No music video found". The video plays in the web UI only, not on the speaker.
+(the song's linked video, else a search) and streams it from YouTube through the add-on at up to 720p. The add-on lines the video up with the song automatically (it compares the two soundtracks, like ShadeTube does) and remembers the result. The **− / +**
+buttons then adjust for your speaker's delay, once per speaker in that browser; for a song that can't be matched they nudge that song only. Songs without a music video show "No music video found". The video plays in the web UI only, not on the speaker.
 
 The video also has **full screen** (button in the panel, or double-click the picture) with play/pause, previous and next that hide
 when the mouse is still, and the **Video** entry in the sidebar opens it as a full page.

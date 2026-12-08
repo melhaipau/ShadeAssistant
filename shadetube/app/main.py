@@ -459,6 +459,61 @@ async def video_info(id: str, title: str = "", artist: str = "", duration: int |
     return _video_cache[id]
 
 
+SYNC_FILE = "/data/video_sync.json"
+_sync_cache: dict[str, dict] = {}
+_sync_lock = asyncio.Lock()
+try:
+    with open(SYNC_FILE) as _f:
+        _sync_cache.update(json.load(_f))
+except (OSError, ValueError):
+    pass
+
+
+async def _pcm(video_id: str, seconds: int):
+    """The first minutes of a video's soundtrack as mono floats (decoded by ffmpeg from our own audio stream)."""
+    import numpy as np
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-loglevel", "error", "-nostdin", "-i", f"http://127.0.0.1:8099/api/audio/{video_id}",
+        "-t", str(seconds), "-vn", "-ac", "1", "-ar", "12000", "-f", "f32le", "pipe:1",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        data, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise HTTPException(504, "Timed out reading the audio")
+    return np.frombuffer(data, dtype=np.float32)
+
+
+@app.get("/api/video/sync")
+async def video_sync(song: str, video: str):
+    """Where the song sits in the music video's soundtrack: video time = song time + offset (see align.py)."""
+    if not ID_RE.match(song) or not ID_RE.match(video):
+        raise HTTPException(400, "Bad video id")
+    if song == video:
+        return {"ok": True, "offset": 0.0, "segments": [{"from": 0.0, "offset": 0.0}], "same": True}
+    key = f"{song}|{video}"
+    if key in _sync_cache:
+        return _sync_cache[key]
+    try:
+        import align  # needs numpy
+    except ImportError:
+        return {"ok": False, "reason": "numpy isn't installed in this app"}
+    async with _sync_lock:  # one analysis at a time: it is the heaviest thing the app does
+        if key in _sync_cache:
+            return _sync_cache[key]
+        a, v = await asyncio.gather(_pcm(song, 210), _pcm(video, 300))
+        res = await asyncio.to_thread(align.align, a, v)
+        _log_sync = {k: (round(x, 3) if isinstance(x, float) else x) for k, x in res.items() if k != "segments"}
+        print(f"SpotTube sync {key}: {_log_sync} segments={[(round(s['from']), round(s['offset'], 2)) for s in res.get('segments', [])]}", flush=True)
+        _sync_cache[key] = res
+        try:
+            with open(SYNC_FILE, "w") as f:
+                json.dump(_sync_cache, f)
+        except OSError:
+            pass
+        return res
+
+
 @app.api_route("/api/video/{video_id}", methods=["GET", "HEAD"])
 async def video_stream(video_id: str, request: Request, lite: bool = False):
     """lite=1: a smaller (480p, H.264) picture for devices that can't play the 720p one."""

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0
+- Better video sync: the add-on now compares the song's audio with the music video's own soundtrack and works out exactly where the song sits in the video (like ShadeTube does), including videos with a long intro or an edited middle. This is done once per song and remembered.
+- The panel shows "syncing…" while it works (a few seconds the first time), then "auto +0.0s".
+- The − / + buttons now adjust for your speaker's delay, once per speaker, so you no longer have to nudge every song. Songs that can't be matched automatically still use per-song nudging.
+- The picture eases back into step for small drifts instead of jumping.
+- This update installs one extra Python package (numpy), so the first update takes a little longer.
+
 ## 0.10.2
 - Fixed: a song without a music video no longer leaves a frozen white screen when the video is full screen. The video screen now stays up and shows the cover with "No music video for this song", and the next song with a video carries on from there.
 - Auto full screen still closes by itself on a song with no video (it only leaves the browser's own full screen, started with the button, up for the cover, because closing that from code froze some tablets).

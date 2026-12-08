@@ -600,7 +600,23 @@ const V = { auto: (() => { try { return localStorage.getItem("spottube.autofull"
 $("#bVideo").innerHTML = I.video;
 const offKey = () => "spottube.voff." + V.key;
 const loadOff = () => { try { return parseFloat(localStorage.getItem(offKey())) || 0; } catch { return 0; } };
-const showOff = () => { $("#vOff").textContent = (V.off >= 0 ? "+" : "") + V.off.toFixed(1) + "s"; };
+const latKey = () => "spottube.vlat." + (S.player || "");
+const loadLat = () => { try { return parseFloat(localStorage.getItem(latKey())) || 0; } catch { return 0; } };
+const sgn = (x) => (x >= 0 ? "+" : "") + x.toFixed(1) + "s";
+/* Offsets: the add-on lines the song up with the video's own soundtrack (V.segs, per part of the song). What is left is
+   your speaker's delay, which is the same for every song, so the −/+ buttons adjust that once per speaker. Without an
+   automatic match they adjust this one song instead. */
+function autoOff(pos) {
+  if (!V.segs || !V.segs.length) return 0;
+  let o = V.segs[0].offset;
+  for (const s of V.segs) if (s.from <= pos) o = s.offset;
+  return o;
+}
+const userOff = () => (V.segs ? V.lat : V.off);
+function showOff() {
+  $("#vOff").textContent = V.syncing ? "syncing…" : V.segs ? "auto " + sgn(V.lat) : sgn(V.off);
+  $("#vOff").title = V.segs ? `Lined up automatically (video ${sgn(autoOff(0))}). − / + adjust for this speaker's delay.` : "Not lined up automatically. − / + move the video for this song.";
+}
 
 const onVideoPage = () => (location.hash || "").startsWith("#/video");
 function viewVideo() {
@@ -688,7 +704,24 @@ function setVideoOpen(on) {
 $("#bVideo").onclick = () => setVideoOpen(!V.open);
 $("#vClose").onclick = () => { V.exited = true; applyAuto(); setVideoOpen(false); };
 $("#vSize").onclick = () => { V.big = !V.big; $("#vpanel").classList.toggle("big", V.big); };
-const nudge = (d) => { V.off = Math.round((V.off + d) * 10) / 10; try { localStorage.setItem(offKey(), V.off); } catch { /* ignore */ } showOff(); videoTick(true); };
+const nudge = (d) => {
+  const r = (x) => Math.round((x + d) * 10) / 10;
+  try {
+    if (V.segs) { V.lat = r(V.lat); localStorage.setItem(latKey(), V.lat); }
+    else { V.off = r(V.off); localStorage.setItem(offKey(), V.off); }
+  } catch { /* ignore */ }
+  showOff(); videoTick(true);
+};
+async function loadSync(c, key) {
+  V.segs = null; V.syncing = true; showOff();
+  try {
+    const r = await api(`video/sync?song=${encodeURIComponent(c.id)}&video=${encodeURIComponent(V.vid)}`);
+    if (V.key !== key) return;
+    V.segs = r.ok && r.segments && r.segments.length ? r.segments : null;
+    V.lat = loadLat();
+  } catch { if (V.key !== key) return; V.segs = null; }
+  V.syncing = false; showOff(); videoTick(true);
+}
 $("#vSyncM").onclick = () => nudge(-0.5);
 $("#vSyncP").onclick = () => nudge(0.5);
 
@@ -721,7 +754,7 @@ async function syncVideoInner() {
   $("#vFill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
   const key = c.id || c.title + c.artist;
   if (V.key === key) return;
-  V.key = key; V.vid = null; V.off = loadOff(); showOff(); V.has = null; V.exited = false; applyAuto();
+  V.key = key; V.vid = null; V.off = loadOff(); V.segs = null; V.syncing = false; V.lat = loadLat(); showOff(); V.has = null; V.exited = false; applyAuto();
   $("#vTitle").textContent = c.title + " · " + c.artist;
   clearTimeout(V.dog);
   vid.pause(); vid.hidden = true;  // the old picture goes away; a new source replaces it only once one is found
@@ -732,8 +765,9 @@ async function syncVideoInner() {
     const info = await api("video/info?" + q);
     if (V.key !== key) return;
     if (!info.video_id) { vNote(c, "No music video for this song"); V.has = false; applyAuto(); syncVideo(); return; }
-    V.vid = info.video_id; V.lite = false; V.has = true;
+    V.vid = info.video_id; V.lite = false; V.has = true; V.segs = null; V.lat = loadLat();
     loadVideo(vid); applyAuto(); syncVideo();
+    loadSync(c, key);
   } catch (e) { if (V.key === key) { vNote(c, "Couldn't load the video (" + e.message + ")"); V.has = false; applyAuto(); syncVideo(); } }
 }
 
@@ -790,11 +824,14 @@ function videoTick(force) {
   const vid = $("#vid"), n = S.now;
   if ($("#vpanel").hidden || !V.vid || !n || !n.current || vid.readyState < 1) return;
   const playing = n.state === "playing";
-  const pos = (n.position || 0) + (playing ? (Date.now() - (S.nowAt || Date.now())) / 1000 : 0) + V.off;
-  const target = Math.max(0, pos);
-  if (Math.abs(vid.currentTime - target) > (playing ? 1.2 : 0.3) || force) vid.currentTime = target;
+  const song = (n.position || 0) + (playing ? (Date.now() - (S.nowAt || Date.now())) / 1000 : 0);
+  const target = Math.max(0, song + autoOff(song) + userOff());
+  const drift = vid.currentTime - target;   // + = the picture is ahead
+  if (Math.abs(drift) > (playing ? 0.8 : 0.3) || force) { vid.currentTime = target; vid.playbackRate = 1; }
+  else if (playing && Math.abs(drift) > 0.08) vid.playbackRate = drift > 0 ? 0.94 : 1.06;   // small drift: ease back instead of jumping
+  else if (vid.playbackRate !== 1) vid.playbackRate = 1;
   if (playing && vid.paused) vid.play().catch((e) => { if (e && e.name === "NotAllowedError" && $("#vNone").hidden) vMsg("The browser needs a tap to start video.", true); });
   else if (!playing && !vid.paused) vid.pause();
 }
-setInterval(() => videoTick(false), 700);
+setInterval(() => videoTick(false), 300);
 $("#vid").addEventListener("loadedmetadata", () => videoTick(true));

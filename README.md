@@ -91,3 +91,8 @@ view with a Webpage card for `http://<your HA IP>:8099`.
 
 If the video doesn't play on a device, the panel says why (for example "error 4: format not supported"). It first retries
 with a smaller 480p picture, and shows "Tap to start the video" if the browser blocks autoplay.
+
+**Auto full screen video:** turn it on with the **Auto** button on the video panel, or the "Auto full screen video" button on the Now playing
+and Video pages. When a song has a music video the page switches to a full-window video by itself, and it closes again when the next song has none.
+(Browsers only allow their own full screen after a tap, so this uses a window-sized view that needs no tap. If you've started the browser's
+full screen yourself, it also leaves it when a song has no video.) The exit button in the video's corner leaves it for the current song.

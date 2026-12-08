@@ -151,6 +151,7 @@ document.addEventListener("click", (e) => {
   else if (act === "more") loadMoreLiked();
   else if (act === "like") toggleLike(b.id === "bLike" || b.id === "nLike" ? S.np.cur : S.tracks[i], b);
   else if (act === "albumsave") toggleAlbumSave(b);
+  else if (act === "autofull") $("#vAuto").click();
   else if (act === "login") spLogin();
   else if (act === "qjump") queueOp("queue/jump", i);
   else if (act === "qremove") queueOp("queue/remove", i);
@@ -595,7 +596,7 @@ window.addEventListener("resize", () => document.querySelectorAll(".shelfwrap").
 $("#q").addEventListener("focus", () => { if (!$("#q").value && !(location.hash || "").startsWith("#/search") && history().length) location.hash = "#/search/"; });
 
 /* ───────── Music video: shown muted here while the sound plays on the speaker ───────── */
-const V = { open: (() => { try { return localStorage.getItem("spottube.video") === "1"; } catch { return false; } })(), key: null, vid: null, big: false, off: 0 };
+const V = { auto: (() => { try { return localStorage.getItem("spottube.autofull") === "1"; } catch { return false; } })(), has: null, exited: false, open: (() => { try { return localStorage.getItem("spottube.video") === "1"; } catch { return false; } })(), key: null, vid: null, big: false, off: 0 };
 $("#bVideo").innerHTML = I.video;
 const offKey = () => "spottube.voff." + V.key;
 const loadOff = () => { try { return parseFloat(localStorage.getItem(offKey())) || 0; } catch { return 0; } };
@@ -603,11 +604,13 @@ const showOff = () => { $("#vOff").textContent = (V.off >= 0 ? "+" : "") + V.off
 
 const onVideoPage = () => (location.hash || "").startsWith("#/video");
 function viewVideo() {
-  $("#view").innerHTML = '<h1>Video</h1><div class="empty" id="vEmpty">Play a song to watch its music video here.</div>';
+  $("#view").innerHTML = '<h1>Video</h1><div class="empty" id="vEmpty">Play a song to watch its music video here.</div>' + autoBtn();
   syncVideo();
 }
 $("#vFull").innerHTML = '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
 $("#vFull").onclick = () => {
+  const p = $("#vpanel");
+  if (p.classList.contains("full") && !document.fullscreenElement) { V.exited = true; applyAuto(); if (!V.open && !onVideoPage()) syncVideo(); return; }  // leave the window-sized view
   if (document.fullscreenElement) document.exitFullscreen();
   else if ($("#vpanel").requestFullscreen) $("#vpanel").requestFullscreen().catch(() => toast("Full screen isn't available here", true));
   else toast("Full screen isn't available here", true);
@@ -619,7 +622,7 @@ $("#vNext").onclick = () => control("next");
 $("#vPlay").onclick = () => control(S.now && S.now.state === "playing" ? "pause" : "play");
 /* In full screen the controls hide when the mouse is still. */
 let vIdle;
-const vWake = () => { const p = $("#vpanel"); p.classList.remove("idle"); clearTimeout(vIdle); if (document.fullscreenElement) vIdle = setTimeout(() => p.classList.add("idle"), 3000); };
+const vWake = () => { const p = $("#vpanel"); p.classList.remove("idle"); clearTimeout(vIdle); if (document.fullscreenElement || p.classList.contains("full")) vIdle = setTimeout(() => p.classList.add("idle"), 3000); };
 $("#vpanel").addEventListener("mousemove", vWake); $("#vpanel").addEventListener("touchstart", vWake, { passive: true });
 document.addEventListener("fullscreenchange", () => { vWake(); if (!document.fullscreenElement) $("#vpanel").classList.remove("idle"); });
 
@@ -639,6 +642,7 @@ function viewNow() {
         <button id="nVideo" class="ib" aria-label="Music video">${I.video}</button>
       </div>
       <label class="nvol"><span class="sr">Volume</span><input id="nVol" type="range" min="0" max="100" value="40"></label>
+      <p>${autoBtn()}</p>
       <h2>Up next</h2><div id="nQueue"></div>
     </div></div>`;
   $("#nPrev").onclick = () => control("prev"); $("#nNext").onclick = () => control("next");
@@ -672,7 +676,7 @@ function setVideoOpen(on) {
   syncVideo();
 }
 $("#bVideo").onclick = () => setVideoOpen(!V.open);
-$("#vClose").onclick = () => setVideoOpen(false);
+$("#vClose").onclick = () => { V.exited = true; applyAuto(); setVideoOpen(false); };
 $("#vSize").onclick = () => { V.big = !V.big; $("#vpanel").classList.toggle("big", V.big); };
 const nudge = (d) => { V.off = Math.round((V.off + d) * 10) / 10; try { localStorage.setItem(offKey(), V.off); } catch { /* ignore */ } showOff(); videoTick(true); };
 $("#vSyncM").onclick = () => nudge(-0.5);
@@ -684,9 +688,11 @@ async function syncVideo() {
   $("#bVideo").setAttribute("aria-pressed", V.open);
   $("#bVideo").classList.toggle("on", V.open);
   panel.classList.toggle("page", page);
-  panel.hidden = !((V.open || page) && c);
+  const want = V.open || page || (V.auto && V.has === true && !V.exited);
+  panel.hidden = !(want && c);
+  $("#vAuto").setAttribute("aria-pressed", V.auto); $("#vAuto").classList.toggle("on", V.auto);
   const e = $("#vEmpty"); if (e) e.hidden = !!c;
-  if (panel.hidden || !c) { vid.pause(); return; }
+  if (panel.hidden || !c) { vid.pause(); if (!(V.auto && c && !V.exited)) return; }  // auto mode still looks the video up while hidden
   const n = S.now, playing = n.state === "playing", dur = c.duration, pos = n.position;
   $("#vPlay").innerHTML = playing ? I.pause : I.play;
   $("#vPlay").setAttribute("aria-label", playing ? "Pause" : "Play");
@@ -696,7 +702,7 @@ async function syncVideo() {
   $("#vFill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
   const key = c.id || c.title + c.artist;
   if (V.key === key) return;
-  V.key = key; V.vid = null; V.off = loadOff(); showOff();
+  V.key = key; V.vid = null; V.off = loadOff(); showOff(); V.has = null; V.exited = false; applyAuto();
   $("#vTitle").textContent = c.title + " · " + c.artist;
   vid.removeAttribute("src"); vid.load();
   $("#vNone").hidden = false; $("#vNone").textContent = "Looking for the music video…";
@@ -706,12 +712,30 @@ async function syncVideo() {
     if (c.duration) q.set("duration", c.duration);
     const info = await api("video/info?" + q);
     if (V.key !== key) return;
-    if (!info.video_id) { $("#vNone").textContent = "No music video found for this song."; return; }
-    V.vid = info.video_id; V.lite = false;
-    loadVideo(vid);
-  } catch (e) { if (V.key === key) $("#vNone").textContent = "Couldn't load the video (" + e.message + ")."; }
+    if (!info.video_id) { $("#vNone").textContent = "No music video found for this song."; V.has = false; applyAuto(); syncVideo(); return; }
+    V.vid = info.video_id; V.lite = false; V.has = true;
+    loadVideo(vid); applyAuto(); syncVideo();
+  } catch (e) { if (V.key === key) { $("#vNone").textContent = "Couldn't load the video (" + e.message + ")."; V.has = false; applyAuto(); syncVideo(); } }
 }
 
+/* Auto full screen: a window-sized view when the song has a video (needs no tap, unlike the browser's own full screen),
+   and it closes again when the song has none. A real full screen the user started is also left when a song has no video. */
+function applyAuto() {
+  const p = $("#vpanel");
+  if (!V.auto) { p.classList.remove("full"); return; }
+  const full = V.has === true && !V.exited;
+  p.classList.toggle("full", full);
+  if (V.has === false && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  vWake();
+}
+$("#vAuto").onclick = () => {
+  V.auto = !V.auto; V.exited = false;
+  try { localStorage.setItem("spottube.autofull", V.auto ? "1" : "0"); } catch { /* private mode */ }
+  applyAuto(); syncVideo(); paintAutoBtns();
+  toast(V.auto ? "Auto full screen on" : "Auto full screen off");
+};
+const autoBtn = () => `<button class="btn autofull" data-act="autofull" aria-pressed="${V.auto}">Auto full screen video: ${V.auto ? "on" : "off"}</button>`;
+function paintAutoBtns() { document.querySelectorAll(".autofull").forEach((b) => { b.setAttribute("aria-pressed", V.auto); b.classList.toggle("pri", V.auto); b.textContent = "Auto full screen video: " + (V.auto ? "on" : "off"); }); }
 function loadVideo(vid) {
   const msg = $("#vNone"), key = V.key;
   msg.hidden = true; vid.hidden = false;
@@ -745,7 +769,7 @@ $("#vid").addEventListener("playing", () => { clearTimeout(V.dog); });
 /* Keeps the picture on the speaker's position (the add-on polls it every 2 s; we run it forward between polls). */
 function videoTick(force) {
   const vid = $("#vid"), n = S.now;
-  if (!V.open || !V.vid || !n || !n.current || vid.readyState < 1) return;
+  if ($("#vpanel").hidden || !V.vid || !n || !n.current || vid.readyState < 1) return;
   const playing = n.state === "playing";
   const pos = (n.position || 0) + (playing ? (Date.now() - (S.nowAt || Date.now())) / 1000 : 0) + V.off;
   const target = Math.max(0, pos);

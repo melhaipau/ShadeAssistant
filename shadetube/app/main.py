@@ -479,6 +479,48 @@ async def search(q: str, limit: int = 20):
 
 
 PLAYLIST_RE = re.compile(r"[\w-]{10,64}")
+SAVED_PL_FILE = os.path.join(DATA_DIR, "saved_playlists.json")
+
+
+def _saved_pl() -> list[dict]:
+    try:
+        with open(SAVED_PL_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+class SavedPlaylist(BaseModel):
+    id: str
+    title: str = ""
+    by: str = ""
+    count: int | None = None
+    image: str | None = None
+
+
+@app.get("/api/saved_playlists")
+async def saved_playlists_get():
+    return _saved_pl()
+
+
+@app.post("/api/saved_playlists")
+async def saved_playlists_add(p: SavedPlaylist):
+    pid = p.id[2:] if p.id.startswith("VL") else p.id
+    if not PLAYLIST_RE.fullmatch(pid):
+        raise HTTPException(400, "Bad playlist id")
+    items = [x for x in _saved_pl() if x.get("id") != pid]
+    items.insert(0, {**p.model_dump(), "id": pid})
+    with open(SAVED_PL_FILE, "w") as f:
+        json.dump(items, f)
+    return {"saved": True}
+
+
+@app.delete("/api/saved_playlists/{pid}")
+async def saved_playlists_del(pid: str):
+    items = [x for x in _saved_pl() if x.get("id") != pid]
+    with open(SAVED_PL_FILE, "w") as f:
+        json.dump(items, f)
+    return {"saved": False}
 
 
 @app.get("/api/ytm/playlist/{pid}")

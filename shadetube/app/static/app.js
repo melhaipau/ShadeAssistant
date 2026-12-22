@@ -152,6 +152,7 @@ document.addEventListener("click", (e) => {
   else if (act === "more") loadMoreLiked();
   else if (act === "like") toggleLike(b.id === "bLike" || b.id === "nLike" ? S.np.cur : S.tracks[i], b);
   else if (act === "albumsave") toggleAlbumSave(b);
+  else if (act === "plsave") togglePlSave(b);
   else if (act === "autofull") $("#vAuto").click();
   else if (act === "login") spLogin();
   else if (act === "qjump") queueOp("queue/jump", i);
@@ -231,7 +232,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.15.0";
+const UI_VERSION = "0.15.1";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -342,10 +343,18 @@ async function viewSearch(q) {
     (res.songs.length || res.albums.length || (res.playlists || []).length ? "" : '<div class="empty">Nothing found. Try a different spelling.</div>');
 }
 
+const ytPlTile = (p) => `<a class="tile" href="#/ytplaylist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.title)}</b><span>${esc([p.by, p.count ? p.count + " songs" : ""].filter(Boolean).join(" · ") || "Playlist")}</span></a>`;
 async function viewPlaylists() {
-  const gate = needSpotify(); if (gate) { $("#view").innerHTML = "<h1>Playlists</h1>" + gate; return; }
+  const saved = await api("saved_playlists").catch(() => []);
+  const savedHtml = saved.length ? `<h2>Saved from search</h2><div class="grid">${saved.map(ytPlTile).join("")}</div>` : "";
+  if (!S.sp.connected) {
+    $("#view").innerHTML = "<h1>Playlists</h1>" + savedHtml + needSpotify() +
+      (saved.length ? "" : '<p class="muted">Playlists you save from search show up here too.</p>');
+    return;
+  }
   const { playlists } = await library();
-  $("#view").innerHTML = `<h1>Playlists</h1>` + (playlists.length ? `<div class="grid">${playlists.map(plTile).join("")}</div>` : '<div class="empty">No playlists found.</div>');
+  $("#view").innerHTML = `<h1>Playlists</h1>` + savedHtml + (saved.length ? "<h2>From Spotify</h2>" : "") +
+    (playlists.length ? `<div class="grid">${playlists.map(plTile).join("")}</div>` : '<div class="empty">No playlists found.</div>');
 }
 
 async function viewAlbums() {
@@ -383,9 +392,29 @@ async function viewDetail(kind, id) {
   const meta = kind === "album" ? `${esc(d.owner)}${d.year ? " · " + esc(d.year) : ""}` : `By ${esc(d.owner || "Spotify")}`;
   $("#view").innerHTML = `<div class="hero">${cover(d.image)}<div><span class="muted">${kind === "album" ? "Album" : "Playlist"}</span>
     <h1>${esc(d.name)}</h1><span class="muted">${meta} · ${d.tracks.length} songs</span>
-    <div class="acts"><button class="btn pri" data-act="playall">Play</button><button class="btn" data-act="shuffleall">Shuffle</button>${kind === "album" ? '<button class="btn" data-act="albumsave" id="albSave" hidden></button>' : ""}</div></div></div>
+    <div class="acts"><button class="btn pri" data-act="playall">Play</button><button class="btn" data-act="shuffleall">Shuffle</button>${kind === "album" ? '<button class="btn" data-act="albumsave" id="albSave" hidden></button>' : ""}${yt && kind === "playlist" ? '<button class="btn" data-act="plsave" id="plSave" hidden></button>' : ""}</div></div></div>
     ${trackRows(d.tracks, { playFromHere: true })}`;
+  if (yt && kind === "playlist") initPlSave({ id, title: d.name, by: d.owner || "", count: d.tracks.length, image: d.image || null });
   if (kind === "album") initAlbumSave(yt ? { title: d.name, artist: d.owner } : { id });
+}
+
+/* "Save to my playlists": keeps a YouTube Music playlist from search in SpotTube's Playlists page. */
+async function initPlSave(info) {
+  const btn = $("#plSave"); if (!btn) return;
+  btn.hidden = false; btn.dataset.info = JSON.stringify(info);
+  const saved = await api("saved_playlists").catch(() => []);
+  setPlSave(btn, saved.some((x) => x.id === info.id.replace(/^VL/, "")));
+}
+const setPlSave = (btn, on) => { btn.dataset.on = on ? "1" : ""; btn.textContent = on ? "Saved to my playlists ✓" : "Save to my playlists"; btn.classList.toggle("on", !!on); };
+async function togglePlSave(btn) {
+  const info = JSON.parse(btn.dataset.info), on = !!btn.dataset.on;
+  btn.disabled = true;
+  try {
+    if (on) await api("saved_playlists/" + encodeURIComponent(info.id.replace(/^VL/, "")), { method: "DELETE" });
+    else await post("saved_playlists", info);
+    setPlSave(btn, !on); toast(on ? "Removed from your playlists" : "Saved. Find it under Playlists");
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
 }
 
 /* "Add to library": saves the album on Spotify (synced to every Spotify app). YouTube Music albums are matched by name. */

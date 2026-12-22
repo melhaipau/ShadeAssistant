@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.15.1
+- **Save to my playlists**: open a playlist you found in search and press the new "Save to my playlists" button. It then appears on the Playlists page under "Saved from search" (press the button again to remove it). Works with or without Spotify connected. These saved playlists live in SpotTube; they are not created in your Spotify account.
+
 ## 0.15.0
 - Search now also finds **playlists** (YouTube Music's own and community ones) and shows them in a row under Albums. Open one to see its songs, press Play or Shuffle, or play from any song.
 

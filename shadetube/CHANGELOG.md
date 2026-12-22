@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1
+- Fixed: after an update the page could keep showing the old version (for example no "Stop and clear all speakers" button), because the browser or the Home Assistant app kept a saved copy. The add-on now tells browsers to re-check its files every time.
+- The sidebar now shows the version of the page you're looking at (and the app's, if they differ), so you can tell at a glance whether you have the latest.
+
 ## 0.13.0
 - New: **Stop and clear all speakers** (on the Queue page and the Now playing page). It stops every speaker that is playing SpotTube and empties every queue. There is also a Home Assistant action, `shadetube.stop_all`, for dashboards and automations.
 - Fixed: speakers starting something different by themselves. After a restart the add-on no longer treats an old song as still playing, and it now notices when a speaker has been given something that isn't SpotTube (Siri, Apple Music, another app) and lets go of its queue instead of taking over again when that ends. A song a speaker never started is dropped after 2 minutes.

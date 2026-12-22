@@ -177,6 +177,7 @@ function renderNav(route) {
   $("#spot").innerHTML = S.sp.connected
     ? `<b>Spotify connected</b>${esc(S.sp.name)}`
     : `<b>Spotify</b>Connect to see your playlists and albums.`;
+  $("#spot").innerHTML += `<div class="ver">SpotTube ${UI_VERSION}${S.appVersion && S.appVersion !== UI_VERSION ? ` · app ${esc(S.appVersion)}` : ""}</div>`;
 }
 
 async function route() {
@@ -228,6 +229,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
+const UI_VERSION = "0.13.1";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -580,6 +582,7 @@ async function loadPlayers() {
 
 window.addEventListener("hashchange", route);
 (async () => {
+  api("health").then((h) => { S.appVersion = h.version; renderNav(location.hash || "#/home"); }).catch(() => {});
   await Promise.all([loadPlayers(), refreshStatus()]);
   paintBar();
   route();

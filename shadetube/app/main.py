@@ -406,7 +406,7 @@ app = FastAPI(title="SpotTube for Home Assistant", lifespan=lifespan)
 # ───────────────────────── Basic API ─────────────────────────
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "base_url": BASE_URL, "default_player": DEFAULT_PLAYER}
+    return {"ok": True, "version": os.environ.get("APP_VERSION", ""), "base_url": BASE_URL, "default_player": DEFAULT_PLAYER}
 
 
 @app.get("/api/debug/rooms")
@@ -973,6 +973,15 @@ async def sp_lookup(req: SaveReq):
     if not sid:
         return {"id": None, "saved": False}
     return {"id": sid, "saved": (await sp.are_saved(req.kind, [sid])).get(sid, False)}
+
+
+@app.middleware("http")
+async def no_stale_pages(request: Request, call_next):
+    """Make browsers (and the Home Assistant app's web view) re-check the page files, so an update shows up straight away."""
+    resp = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True), name="ui")

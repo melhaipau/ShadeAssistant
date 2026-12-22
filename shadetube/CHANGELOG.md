@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0
+- Music videos: SpotTube now looks at many candidate videos instead of taking the first one. It prefers the **official music video**, then the **most viewed** one, and leaves out lyric videos, visualisers, official-audio uploads, covers, live versions, remixes, slowed/sped-up edits and similar. A video must match the song's title and artist and its length (within 45 seconds).
+- If a song has no real music video, SpotTube falls back to the most viewed lyric video, visualiser or official-audio video (covers, live versions, remixes etc. are still never used). Only if there is none of those does it show "No music video for this song".
+
+## 0.13.2
+- Removed the harmless "bashio::addon.version is deprecated" warning from the log (the app now asks for its version the new way, and falls back to the old way on older Home Assistant).
+
 ## 0.13.1
 - Fixed: after an update the page could keep showing the old version (for example no "Stop and clear all speakers" button), because the browser or the Home Assistant app kept a saved copy. The add-on now tells browsers to re-check its files every time.
 - The sidebar now shows the version of the page you're looking at (and the app's, if they differ), so you can tell at a glance whether you have the latest.

@@ -1,6 +1,7 @@
 #!/usr/bin/with-contenv bashio
 export BASE_URL="$(bashio::config 'base_url')"
-export APP_VERSION="$(bashio::addon.version)"
+# newer Home Assistant calls add-ons "apps"; fall back to the old name on older versions
+export APP_VERSION="$(bashio::app.version 2>/dev/null || bashio::addon.version)"
 export DEFAULT_PLAYER="$(bashio::config 'default_player')"
 # YouTube changes often; keep yt-dlp fresh on every start
 /venv/bin/pip install -q -U yt-dlp || bashio::log.warning "yt-dlp update failed, using bundled version"

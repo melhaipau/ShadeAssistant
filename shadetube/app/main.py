@@ -551,31 +551,31 @@ _video_cache: dict[str, dict] = {}
 
 
 def _find_video(video_id: str, title: str, artist: str, duration: int | None) -> dict:
-    """The official music video for a song: YouTube Music's own 'counterpart' first, then a search."""
-    def pack(vid, how, d=None):
-        return {"video_id": vid, "how": how, "duration": d}
+    """The official music video for a song: official videos first, then the most viewed one that isn't a lyric video etc."""
+    from videopick import OMV, pick_best
+    def pack(vid, how, d=None, v=None):
+        return {"video_id": vid, "how": how, "duration": d, "views": v}
+    cands: list[dict] = []
     try:
         w = ytm.get_watch_playlist(videoId=video_id, limit=1)
         t = (w.get("tracks") or [{}])[0]
-        if t.get("videoType") in ("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"):
-            return pack(video_id, "own")  # the song already is a video
+        if t.get("videoType") == OMV:
+            return pack(video_id, "own")  # the song already is the official video
         cp = t.get("counterpart") or {}
         if cp.get("videoId"):
-            return pack(cp["videoId"], "counterpart")
+            cands.append({**cp, "trusted": True})
     except Exception:
         pass
-    try:
-        want = re.sub(r"[^\w]+", "", title.lower())
-        for r in ytm.search(f"{artist} {title}".strip(), filter="videos", limit=8):
-            if not r.get("videoId"):
-                continue
-            d = r.get("duration_seconds")
-            name = re.sub(r"[^\w]+", "", (r.get("title") or "").lower())
-            if want and want in name and (not (d and duration) or abs(d - duration) <= 20):
-                return pack(r["videoId"], "search", d)
-    except Exception:
-        pass
-    return pack(None, "none")
+    for q in (f"{artist} {title}".strip(), f"{title} {artist} official music video".strip()):
+        try:
+            cands += ytm.search(q, filter="videos", limit=15)
+        except Exception:
+            pass
+    best = pick_best(cands, title, artist, duration)
+    if not best:
+        return pack(None, "none")
+    from videopick import views
+    return pack(best["videoId"], "official" if best.get("videoType") == OMV else "best", best.get("duration_seconds"), views(best.get("views")))
 
 
 @app.get("/api/video/info")

@@ -440,13 +440,15 @@ def _names(r: dict) -> str:
 
 @app.get("/api/search")
 async def search(q: str, limit: int = 20):
-    """Songs and albums from YouTube Music."""
+    """Songs, albums and playlists from YouTube Music."""
     if not q.strip():
-        return {"songs": [], "albums": []}
+        return {"songs": [], "albums": [], "playlists": []}
     n = min(limit, 40)
-    songs_raw, albums_raw = await asyncio.gather(
+    songs_raw, albums_raw, feat_raw, comm_raw = await asyncio.gather(
         asyncio.to_thread(ytm.search, q, filter="songs", limit=n),
         asyncio.to_thread(ytm.search, q, filter="albums", limit=12),
+        asyncio.to_thread(ytm.search, q, filter="featured_playlists", limit=10),
+        asyncio.to_thread(ytm.search, q, filter="community_playlists", limit=10),
         return_exceptions=True,
     )
     if isinstance(songs_raw, Exception):
@@ -460,7 +462,41 @@ async def search(q: str, limit: int = 20):
     if not isinstance(albums_raw, Exception):  # albums are a bonus: songs still show if this fails
         albums = [{"id": r["browseId"], "title": r.get("title"), "artist": _names(r), "year": r.get("year"),
                    "type": r.get("type") or "Album", "image": _thumb(r)} for r in albums_raw if r.get("browseId")]
-    return {"songs": songs, "albums": albums}
+    playlists, seen = [], set()
+    for raw in (feat_raw, comm_raw):  # playlists are a bonus too; YouTube Music's own come first
+        if isinstance(raw, Exception):
+            continue
+        for r in raw:
+            pid = str(r.get("browseId") or "")
+            pid = pid[2:] if pid.startswith("VL") else pid
+            if not PLAYLIST_RE.fullmatch(pid) or pid in seen:
+                continue
+            seen.add(pid)
+            by = r.get("author")
+            by = ", ".join(a.get("name", "") for a in by) if isinstance(by, list) else (by or "")
+            playlists.append({"id": pid, "title": r.get("title"), "by": by, "count": r.get("itemCount"), "image": _thumb(r)})
+    return {"songs": songs, "albums": albums, "playlists": playlists[:12]}
+
+
+PLAYLIST_RE = re.compile(r"[\w-]{10,64}")
+
+
+@app.get("/api/ytm/playlist/{pid}")
+async def ytm_playlist(pid: str):
+    pid = pid[2:] if pid.startswith("VL") else pid
+    if not PLAYLIST_RE.fullmatch(pid):
+        raise HTTPException(400, "Bad playlist id")
+    try:
+        pl = await asyncio.to_thread(ytm.get_playlist, pid, limit=200)
+    except Exception as e:
+        raise HTTPException(502, f"YouTube Music playlist lookup failed: {e}")
+    a = pl.get("author")
+    owner = ", ".join(x.get("name", "") for x in a) if isinstance(a, list) else (a or {}).get("name", "") if isinstance(a, dict) else (a or "")
+    tracks = [{
+        "id": t["videoId"], "title": t.get("title"), "artist": _names(t), "album": (t.get("album") or {}).get("name"),
+        "album_id": (t.get("album") or {}).get("id"), "duration": t.get("duration_seconds"), "thumb": _thumb(t),
+    } for t in pl.get("tracks") or [] if t.get("videoId")]
+    return {"name": pl.get("title"), "owner": owner, "image": _thumb(pl), "tracks": tracks}
 
 
 @app.get("/api/ytm/album/{bid}")

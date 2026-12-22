@@ -197,6 +197,7 @@ async function route() {
     else if (name === "playlist") await viewDetail("playlist", arg);
     else if (name === "album") await viewDetail("album", arg);
     else if (name === "ytalbum") await viewDetail("ytalbum", arg);
+    else if (name === "ytplaylist") await viewDetail("ytplaylist", arg);
     else if (name === "queue") paintQueue();
     else if (name === "video") viewVideo();
     else if (name === "now") viewNow();
@@ -230,7 +231,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.14.3";
+const UI_VERSION = "0.15.0";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -335,8 +336,10 @@ async function viewSearch(q) {
   const res = await api("search?q=" + encodeURIComponent(q) + "&limit=30");
   const albums = res.albums.length ? `<h2>Albums</h2><div class="shelfwrap"><button class="sh-btn l" data-dir="-1" aria-label="Scroll left" hidden>${I.chev}</button><div class="shelf">${res.albums.map((a) =>
     `<a class="tile" href="#/ytalbum/${esc(a.id)}">${cover(a.image, I.disc)}<b>${esc(a.title)}</b><span>${esc([a.artist, a.type, a.year].filter(Boolean).join(" · "))}</span></a>`).join("")}</div><button class="sh-btn r" data-dir="1" aria-label="Scroll right" hidden>${I.chev}</button></div>` : "";
-  $("#view").innerHTML = `<h1>Results for “${esc(q)}”</h1>` + albums + (res.songs.length ? `<h2>Songs</h2>` + trackRows(res.songs) : "") +
-    (res.songs.length || res.albums.length ? "" : '<div class="empty">Nothing found. Try a different spelling.</div>');
+  const pls = (res.playlists || []).length ? `<h2>Playlists</h2><div class="shelfwrap"><button class="sh-btn l" data-dir="-1" aria-label="Scroll left" hidden>${I.chev}</button><div class="shelf">${res.playlists.map((p) =>
+    `<a class="tile" href="#/ytplaylist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.title)}</b><span>${esc([p.by, p.count ? p.count + " songs" : ""].filter(Boolean).join(" · ") || "Playlist")}</span></a>`).join("")}</div><button class="sh-btn r" data-dir="1" aria-label="Scroll right" hidden>${I.chev}</button></div>` : "";
+  $("#view").innerHTML = `<h1>Results for “${esc(q)}”</h1>` + albums + pls + (res.songs.length ? `<h2>Songs</h2>` + trackRows(res.songs) : "") +
+    (res.songs.length || res.albums.length || (res.playlists || []).length ? "" : '<div class="empty">Nothing found. Try a different spelling.</div>');
 }
 
 async function viewPlaylists() {
@@ -373,10 +376,10 @@ async function loadMoreLiked() {
 }
 
 async function viewDetail(kind, id) {
-  const yt = kind === "ytalbum";
+  const yt = kind === "ytalbum" || kind === "ytplaylist";
   const gate = yt ? null : needSpotify(); if (gate) { $("#view").innerHTML = gate; return; }
-  const d = await api(`${yt ? "ytm/album" : "spotify/" + kind}/${encodeURIComponent(id)}`);
-  if (yt) kind = "album";
+  const d = await api(`${kind === "ytalbum" ? "ytm/album" : kind === "ytplaylist" ? "ytm/playlist" : "spotify/" + kind}/${encodeURIComponent(id)}`);
+  if (kind === "ytalbum") kind = "album"; else if (kind === "ytplaylist") kind = "playlist";
   const meta = kind === "album" ? `${esc(d.owner)}${d.year ? " · " + esc(d.year) : ""}` : `By ${esc(d.owner || "Spotify")}`;
   $("#view").innerHTML = `<div class="hero">${cover(d.image)}<div><span class="muted">${kind === "album" ? "Album" : "Playlist"}</span>
     <h1>${esc(d.name)}</h1><span class="muted">${meta} · ${d.tracks.length} songs</span>

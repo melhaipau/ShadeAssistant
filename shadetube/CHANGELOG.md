@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.15.0
+- Search now also finds **playlists** (YouTube Music's own and community ones) and shows them in a row under Albums. Open one to see its songs, press Play or Shuffle, or play from any song.
+
 ## 0.14.3
 - Fix: the SpotTube page could keep showing an old cached copy after an update (no version label, no new buttons such as the stop button). The page is now never cached and its script and style files are requested with the version number, so a new version always loads fresh.
 

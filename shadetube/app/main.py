@@ -984,4 +984,15 @@ async def no_stale_pages(request: Request, call_next):
     return resp
 
 
+@app.get("/")
+@app.get("/index.html")
+async def index_page():
+    """The page itself, never cached, with the script and style addresses carrying the version so an update can't show old files."""
+    from fastapi.responses import HTMLResponse
+    ver = os.environ.get("APP_VERSION") or "dev"
+    html = open(os.path.join(os.path.dirname(__file__), "static", "index.html"), encoding="utf-8").read()
+    html = html.replace('href="app.css"', f'href="app.css?v={ver}"').replace('src="app.js"', f'src="app.js?v={ver}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True), name="ui")

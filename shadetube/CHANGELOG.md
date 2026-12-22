@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.14.3
+- Fix: the SpotTube page could keep showing an old cached copy after an update (no version label, no new buttons such as the stop button). The page is now never cached and its script and style files are requested with the version number, so a new version always loads fresh.
+
 ## 0.14.2
 - **Stop and clear all speakers** is now a square stop button in the player bar at the bottom of SpotTube, on every page, next to the queue button. It stops every speaker playing SpotTube and empties all queues.
 - Home Assistant: a new button entity "SpotTube Stop and clear all speakers" (`button.spottube_stop_and_clear_all_speakers`, or similar) you can put on any dashboard or in an automation. This part needs the HACS update and a Home Assistant restart.

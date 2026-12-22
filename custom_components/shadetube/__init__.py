@@ -49,6 +49,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             supports_response=SupportsResponse.ONLY,
         )
 
+    async def _stop_all(call: ServiceCall) -> None:
+        urls = list(hass.data[DOMAIN]["urls"].values())
+        if not urls:
+            raise HomeAssistantError("SpotTube is not configured")
+        try:
+            async with async_get_clientsession(hass).post(f"{urls[0]}/api/stop_all") as resp:
+                resp.raise_for_status()
+        except Exception as err:
+            raise HomeAssistantError(f"SpotTube couldn't stop everything: {err}") from err
+
+    if not hass.services.has_service(DOMAIN, "stop_all"):
+        hass.services.async_register(DOMAIN, "stop_all", _stop_all, schema=vol.Schema({}))
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

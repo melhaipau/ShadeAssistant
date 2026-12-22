@@ -26,7 +26,7 @@ class HTTPException(Exception):
 for n in ("httpx", "yt_dlp", "ytmusicapi"):
     stub(n, **{"AsyncClient": _Any, "YTMusic": _Any, "HTTPError": Exception, "YoutubeDL": _Any, "Response": _Any})
 stub("fastapi", FastAPI=_Any, HTTPException=HTTPException, Request=_Any)
-stub("fastapi.responses", StreamingResponse=_Any)
+stub("fastapi.responses", StreamingResponse=_Any, Response=_Any)
 stub("fastapi.staticfiles", StaticFiles=_Any)
 class _Model:
     def __init__(self, **k): self.__dict__.update(k)
@@ -48,6 +48,7 @@ async def fake_start(entity, room, track):
     STARTED.append(track["title"]); room.current = track
     room.last_state, room.last_pos, room.played, room.seen, room.tick = None, 0.0, 0.0, False, time.monotonic()
 async def fake_call(*a, **k): return None
+real_start_track = main.start_track
 main.ha_state, main.start_track, main.ha_call = fake_state, fake_start, fake_call
 
 async def run(steps):
@@ -76,6 +77,81 @@ async def main_():
     check("user stops it early: no advance", await run([("playing", 5, 2), ("playing", 20, 2), ("idle", 20, 2)]) == [])
     check("user pauses mid-song: no advance", await run([("playing", 5, 2), ("paused", 30, 2), ("paused", 30, 2)]) == [])
 
+async def mp3_fallback():
+    main.start_track = real_start_track
+    main.NEEDS_MP3.clear(); main.FANOUT.clear(); main.save_flags = lambda: None
+    main.BASE_URL = "http://x:8099"
+    sent = []
+    async def picky(service, data):
+        sent.append(data["media_content_id"])
+        if "/api/audio/" in data["media_content_id"]:
+            raise HTTPException(502, "Home Assistant said: The command to the player failed.")
+    main.ha_call = picky
+    main.ha_state = fake_state   # no `entity_id` attribute: a single speaker
+    room = main.Room()
+    track = {"id": "abcdefghijk", "title": "T", "artist": "A"}
+    await main.start_track("media_player.homepod", room, track)
+    check("refused M4A -> retried as MP3", sent == ["http://x:8099/api/audio/abcdefghijk", "http://x:8099/api/mp3/abcdefghijk"])
+    check("speaker remembered as needing MP3", "media_player.homepod" in main.NEEDS_MP3)
+    sent.clear()
+    await main.start_track("media_player.homepod", room, track)
+    check("next song goes straight to MP3", sent == ["http://x:8099/api/mp3/abcdefghijk"])
+    async def down(service, data): raise HTTPException(502, "Home Assistant said: unavailable")
+    main.ha_call = down; main.NEEDS_MP3.clear()
+    try:
+        await main.start_track("media_player.dead", room, track); ok = False
+    except HTTPException:
+        ok = True
+    check("a speaker that fails both ways reports the error and isn't remembered", ok and "media_player.dead" not in main.NEEDS_MP3)
+
+async def group_fanout():
+    main.NEEDS_MP3.clear(); main.FANOUT.clear()
+    sent = []
+    async def group_state(entity):
+        return {"state": "idle", "attributes": {"entity_id": ["media_player.a", "media_player.b"]} if entity == "media_player.group" else {}}
+    async def picky(service, data):
+        sent.append((data["entity_id"], data["media_content_id"].split("/api/")[1].split("/")[0]))
+        if data["entity_id"] == "media_player.group":
+            raise HTTPException(502, "Home Assistant said: The command to the player failed.")
+    main.ha_state, main.ha_call = group_state, picky
+    room = main.Room(); track = {"id": "abcdefghijk", "title": "T", "artist": "A"}
+    await main.start_track("media_player.group", room, track)
+    check("group refused -> each member started", {e for e, _ in sent if e != "media_player.group"} == {"media_player.a", "media_player.b"})
+    check("group remembered as fan-out", "media_player.group" in main.FANOUT)
+    sent.clear()
+    await main.start_track("media_player.group", room, track)
+    check("next song skips the group call", all(e != "media_player.group" for e, _ in sent) and len(sent) == 2)
+    async def one_bad(service, data):
+        if data["entity_id"] == "media_player.a": raise HTTPException(502, "x")
+    main.ha_call = one_bad
+    await main.start_track("media_player.group", room, track)
+    check("one member failing doesn't stop the others", True)
+
+async def foreign_and_restart():
+    main.rooms.clear()
+    room = main.Room(); room.current = {"title": "A", "duration": 200, "id": "abcdefghijk"}; room.queue = [{"title": "B", "duration": 100}]
+    room.started = time.monotonic(); main.rooms["media_player.x"] = room
+    main.save_rooms = lambda: None
+    # the speaker is handed something that isn't ours (Siri, Apple Music...)
+    async def foreign(_):
+        return {"state": "playing", "attributes": {"media_content_id": "https://music.apple.com/x", "media_position": 3}}
+    main.ha_state = foreign
+    real_sleep = asyncio.sleep
+    async def fast(_): await real_sleep(0)
+    task = asyncio.create_task(main.watcher()); main.asyncio.sleep = fast
+    for _ in range(8): await real_sleep(0)
+    task.cancel(); main.asyncio.sleep = real_sleep
+    check("someone else's music: SpotTube lets go and keeps quiet", room.current is None and room.queue == [])
+    # after a restart nothing is "playing"
+    import json, tempfile
+    path = tempfile.mktemp()
+    json.dump({"media_player.y": {"queue": [{"title": "Q"}], "history": [], "current": {"title": "old"}}}, open(path, "w"))
+    main.rooms.clear(); main.QUEUE_FILE = path; main.load_rooms()
+    check("restart: queue kept, current song not resumed", main.rooms["media_player.y"].current is None and len(main.rooms["media_player.y"].queue) == 1)
+
 asyncio.run(main_())
+asyncio.run(foreign_and_restart())
+asyncio.run(mp3_fallback())
+asyncio.run(group_fanout())
 print("\n%d failure(s)" % failures)
 sys.exit(1 if failures else 0)

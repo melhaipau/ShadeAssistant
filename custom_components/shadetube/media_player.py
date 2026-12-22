@@ -13,11 +13,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_PLAYER, CONF_URL
+from .const import CONF_PLAYER, CONF_URL, DOMAIN
 
 FEATURES = (
     MediaPlayerEntityFeature.PLAY
@@ -46,13 +47,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 class ShadeTubePlayer(MediaPlayerEntity):
     _attr_has_entity_name = True
-    _attr_name = None
+    _attr_name = None  # the entity takes the device's name, "SpotTube"
     _attr_should_poll = False
     _attr_supported_features = FEATURES
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self._attr_unique_id = entry.entry_id
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name="SpotTube", manufacturer="SpotTube")
         self._url = entry.data[CONF_URL]
         self._target = entry.data[CONF_PLAYER]
         self._queue: list[dict] = []

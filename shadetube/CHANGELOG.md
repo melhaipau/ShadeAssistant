@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.13.0
+- New: **Stop and clear all speakers** (on the Queue page and the Now playing page). It stops every speaker that is playing SpotTube and empties every queue. There is also a Home Assistant action, `shadetube.stop_all`, for dashboards and automations.
+- Fixed: speakers starting something different by themselves. After a restart the add-on no longer treats an old song as still playing, and it now notices when a speaker has been given something that isn't SpotTube (Siri, Apple Music, another app) and lets go of its queue instead of taking over again when that ends. A song a speaker never started is dropped after 2 minutes.
+
+## 0.12.2
+- The log no longer fills up with a line for every check of what's playing (`GET /api/now`). Everything else, such as plays, errors and the watcher's notes, is still logged.
+
+## 0.12.1
+- Groups of speakers (a Home Assistant media player group, such as a group of HomePods): if the group refuses a song, the add-on now starts each speaker in the group itself, and remembers to do that for this group. Pause, volume and next still go to the group. Speakers started this way aren't locked together, so they can be a fraction of a second apart.
+- Speaker memory (MP3 and group handling) is now kept in one file, `speaker_flags.json`.
+
+## 0.12.0
+- HomePods and other AirPlay speakers: if a speaker refuses a song ("The command to the player failed"), the add-on now sends it again as MP3 (converted on the fly, which these speakers accept) and remembers that speaker, so later songs go straight to MP3.
+- The add-on log says when it does this.
+
+## 0.11.2
+- The video sync now uses much less memory (it works through the audio in small blocks and listens to a little less of each song), so it is less likely to overload a small Home Assistant device such as a Raspberry Pi.
+
+## 0.11.1
+- The Home Assistant player now belongs to a "SpotTube" device, so a new setup gets the tidy entity ID `media_player.spottube` instead of a long one. Existing setups keep their current ID (rename it under the entity's settings if you like).
+
 ## 0.11.0
 - Better video sync: the add-on now compares the song's audio with the music video's own soundtrack and works out exactly where the song sits in the video (like ShadeTube does), including videos with a long intro or an edited middle. This is done once per song and remembered.
 - The panel shows "syncing…" while it works (a few seconds the first time), then "auto +0.0s".

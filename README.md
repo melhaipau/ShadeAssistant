@@ -6,7 +6,7 @@ and play it on any HA speaker. Two parts:
 | Part | Folder | What it does |
 |------|--------|--------------|
 | Add-on | `shadetube/` | Search (ytmusicapi), audio proxy (yt-dlp), web UI in the HA sidebar |
-| Integration + card | `custom_components/shadetube/` | A `media_player.shadetube` entity with a queue, a `shadetube.search` service and a Lovelace card |
+| Integration + card | `custom_components/shadetube/` | A `media_player.spottube` entity with a queue, a `shadetube.search` service and a Lovelace card |
 
 ## Install
 
@@ -17,7 +17,7 @@ and play it on any HA speaker. Two parts:
 3. **Card**: the card loads automatically. Add it to a dashboard:
    ```yaml
    type: custom:shadetube-card
-   entity: media_player.shadetube
+   entity: media_player.spottube
    ```
 
 ## Spotify library (optional, no Premium needed)
@@ -51,7 +51,7 @@ and clear. The player bar shows the next song and a count. Queues are per speake
 ## Use from automations
 ```yaml
 service: media_player.play_media
-target: { entity_id: media_player.shadetube }
+target: { entity_id: media_player.spottube }
 data:
   media_content_type: music
   media_content_id: "Daft Punk Get Lucky"   # free text: plays the top match
@@ -99,3 +99,12 @@ full screen yourself, it also leaves it when a song has no video.) The exit butt
 ## Changelog
 
 `shadetube/CHANGELOG.md` is what Home Assistant shows in Settings → Apps → SpotTube (Changelog) and when you update.
+
+**Entity name:** a new setup creates `media_player.spottube`. If you set it up on an older version, your player may have a long ID such as
+`media_player.shadetube_01m99m6n…`. To get a tidy one, open **Settings → Devices & services → SpotTube → the entity → ⚙ → Entity ID** and change it
+(then use the new ID in cards and automations).
+
+## Stopping everything
+
+The **Stop and clear all speakers** button (Queue and Now playing pages) stops every speaker that is playing SpotTube and empties every queue.
+In Home Assistant, the action `shadetube.stop_all` does the same, e.g. as a dashboard button or an automation (say, at bedtime).

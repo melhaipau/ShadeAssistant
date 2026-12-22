@@ -5,3 +5,6 @@ search:
       example: "Daft Punk Get Lucky"
       selector:
         text:
+
+stop_all:
+  fields: {}

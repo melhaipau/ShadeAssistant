@@ -156,6 +156,7 @@ document.addEventListener("click", (e) => {
   else if (act === "qjump") queueOp("queue/jump", i);
   else if (act === "qremove") queueOp("queue/remove", i);
   else if (act === "qclear") control("clear");
+  else if (act === "stopall") stopAll();
   else if (act === "logout") spLogout();
 });
 
@@ -457,11 +458,19 @@ function queueRow(t, i, now = false) {
       <div class="al">${t.album_id ? `<a href="${albumHref(t.album_id)}">${esc(t.album || "")}</a>` : esc(t.album || "")}</div><div class="du">${fmt(t.duration)}</div><div class="ra">${acts}</div></div>`;
 }
 
+async function stopAll() {
+  try {
+    const r = await post("stop_all", {});
+    toast(r.stopped.length ? `Stopped ${r.stopped.length} speaker${r.stopped.length === 1 ? "" : "s"} and cleared every queue` : "Cleared every queue (nothing was playing)");
+    pollNow(true);
+  } catch (e) { toast(e.message, true); }
+}
 function paintQueue() {
   const n = S.now, cur = n && n.current, q = (n && n.queue) || [], total = (n && n.queue_total) || 0;
   S.queueSig = queueSig();
   let html = "<h1>Queue</h1>";
   if (!S.player) html += '<div class="note">Pick a speaker in the player bar first.</div>';
+  html += `<p><button class="btn" data-act="stopall" title="Stops every speaker that is playing SpotTube and empties every queue">Stop and clear all speakers</button></p>`;
   html += "<h2>Now playing</h2>";
   html += cur ? `<div class="rows">${queueRow(cur, 0, true)}</div>` : '<p class="muted">Nothing playing.</p>';
   html += `<div class="qhead"><h2>Up next${total ? ` <span class="muted">· ${total} song${total === 1 ? "" : "s"}</span>` : ""}</h2>${total ? '<button class="link" data-act="qclear">Clear queue</button>' : ""}</div>`;
@@ -668,7 +677,7 @@ function viewNow() {
         <button id="nVideo" class="ib" aria-label="Music video">${I.video}</button>
       </div>
       <label class="nvol"><span class="sr">Volume</span><input id="nVol" type="range" min="0" max="100" value="40"></label>
-      <p>${autoBtn()}</p>
+      <p>${autoBtn()} <button class="btn" data-act="stopall">Stop and clear all speakers</button></p>
       <h2>Up next</h2><div id="nQueue"></div>
     </div></div>`;
   $("#nPrev").onclick = () => control("prev"); $("#nNext").onclick = () => control("next");

@@ -1,4 +1,4 @@
-/* SpotTube Lovelace card. Config:  type: custom:shadetube-card / entity: media_player.shadetube */
+/* SpotTube Lovelace card. Config:  type: custom:shadetube-card / entity: media_player.spottube */
 class ShadeTubeCard extends HTMLElement {
   setConfig(config) {
     if (!config.entity) throw new Error("Set 'entity' to your SpotTube media player");
@@ -86,7 +86,7 @@ class ShadeTubeCard extends HTMLElement {
     $("#ppi").setAttribute("icon", s.state === "playing" ? "mdi:pause" : "mdi:play");
   }
   getCardSize() { return 4; }
-  static getStubConfig() { return { entity: "media_player.shadetube" }; }
+  static getStubConfig() { return { entity: "media_player.spottube" }; }
 }
 customElements.define("shadetube-card", ShadeTubeCard);
 window.customCards = window.customCards || [];

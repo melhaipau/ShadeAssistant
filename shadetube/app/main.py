@@ -3,6 +3,7 @@ a per-speaker queue, and an audio proxy for Home Assistant media players."""
 import asyncio
 import functools
 import json
+import logging
 import os
 import random
 import re
@@ -13,7 +14,7 @@ from datetime import datetime, timezone
 import httpx
 import yt_dlp
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from ytmusicapi import YTMusic
@@ -34,6 +35,14 @@ DATA_DIR = "/data" if os.path.isdir("/data") else "/tmp"
 SP_FILE = os.path.join(DATA_DIR, "spotify_web.json")
 QUEUE_FILE = os.path.join(DATA_DIR, "queues.json")
 CACHE_TTL = 3600
+class _QuietPolling(logging.Filter):
+    """The page asks for the playing state every couple of seconds; don't print each of those in the log."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "/api/now" not in record.getMessage()
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietPolling())
+
 ID_RE = re.compile(r"^[\w-]{11}$")
 
 ytm = YTMusic()
@@ -165,6 +174,38 @@ def save_rooms() -> None:
         pass
 
 
+FLAGS_FILE = "/data/speaker_flags.json"
+NEEDS_MP3: set[str] = set()   # speakers that only take MP3
+FANOUT: set[str] = set()      # groups that are started member by member
+try:
+    with open(FLAGS_FILE) as _f:
+        _d = json.load(_f)
+        NEEDS_MP3.update(_d.get("mp3", []))
+        FANOUT.update(_d.get("fanout", []))
+except (OSError, ValueError, AttributeError):
+    pass
+
+
+def save_flags() -> None:
+    try:
+        with open(FLAGS_FILE, "w") as f:
+            json.dump({"mp3": sorted(NEEDS_MP3), "fanout": sorted(FANOUT)}, f)
+    except OSError:
+        pass
+
+
+async def group_members(entity_id: str) -> list[str]:
+    """The speakers inside a media player group (its `entity_id` attribute), or [] for a single speaker."""
+    try:
+        st = await ha_state(entity_id)
+    except Exception:
+        return []
+    ids = ((st or {}).get("attributes") or {}).get("entity_id")
+    if isinstance(ids, list):
+        return [i for i in ids if isinstance(i, str) and i.startswith("media_player.") and i != entity_id]
+    return []
+
+
 def load_rooms() -> None:
     try:
         with open(QUEUE_FILE) as f:
@@ -173,7 +214,7 @@ def load_rooms() -> None:
         return
     for e, d in data.items():
         r = Room()
-        r.queue, r.history, r.current = d.get("queue", []), d.get("history", []), d.get("current")
+        r.queue, r.history, r.current = d.get("queue", []), d.get("history", []), None  # nothing is playing after a restart
         rooms[e] = r
 
 
@@ -213,12 +254,53 @@ async def start_track(entity_id: str, room: Room, track: dict) -> None:
             "albumName": track.get("album"),
             "images": [{"url": track["thumb"]}],
         }
-    await ha_call("play_media", {
-        "entity_id": entity_id,
-        "media_content_id": f"{BASE_URL}/api/audio/{track['id']}",
-        "media_content_type": "music",
-        "extra": extra,
-    })
+    async def send(target: str, path: str) -> None:
+        await ha_call("play_media", {
+            "entity_id": target,
+            "media_content_id": f"{BASE_URL}{path}/{track['id']}",
+            "media_content_type": "music",
+            "extra": extra,
+        })
+
+    async def play_on(target: str) -> None:
+        # HomePods / AirPlay speakers can't decode the M4A that YouTube serves, only MP3 and the like. A speaker that
+        # refuses the original is sent MP3 (converted on the fly) and remembered as one that needs it.
+        if target in NEEDS_MP3:
+            await send(target, "/api/mp3")
+            return
+        try:
+            await send(target, "/api/audio")
+        except HTTPException as first:
+            if first.status_code != 502:  # 502 = Home Assistant refused the command
+                raise
+            print(f"SpotTube: {target} refused the audio ({first.detail}); trying MP3", flush=True)
+            await send(target, "/api/mp3")
+            NEEDS_MP3.add(target)
+            save_flags()
+
+    async def play_members(members: list[str]) -> None:
+        results = await asyncio.gather(*(play_on(x) for x in members), return_exceptions=True)
+        bad = [(x, r) for x, r in zip(members, results) if isinstance(r, Exception)]
+        for x, r in bad:
+            print(f"SpotTube: couldn't start {x}: {getattr(r, 'detail', r)}", flush=True)
+        if len(bad) == len(members):
+            raise bad[0][1]
+
+    # A group of speakers (Home Assistant's media player group): ask the group first, which keeps the members in step.
+    # If the group refuses (some groups of AirPlay speakers do), start every member itself instead and remember that.
+    members = await group_members(entity_id)
+    if members and entity_id in FANOUT:
+        await play_members(members)
+    else:
+        try:
+            await play_on(entity_id)
+        except HTTPException as err:
+            if not members or err.status_code != 502:
+                raise
+            print(f"SpotTube: group {entity_id} refused ({err.detail}); starting its {len(members)} speakers one by one", flush=True)
+            await play_members(members)
+            FANOUT.add(entity_id)
+            save_flags()
     room.current = track
     room.started = time.monotonic()
     room.last_state, room.last_pos = None, 0.0
@@ -234,6 +316,10 @@ async def advance(entity_id: str, room: Room) -> None:
     else:
         room.current = None
         await ha_call("media_stop", {"entity_id": entity_id})
+
+
+def _is_ours(content_id: str) -> bool:
+    return "/api/audio/" in content_id or "/api/mp3/" in content_id
 
 
 LIVE = ("playing", "buffering")
@@ -258,6 +344,19 @@ async def watcher() -> None:
                     continue
                 state = st["state"]
                 now = time.monotonic()
+                # Is the speaker still on OUR song? If it was handed something else (Siri, AirPlay, another app, an
+                # automation) the old queue must not take it back over when that ends.
+                cid = (st.get("attributes") or {}).get("media_content_id")
+                if state in LIVE and isinstance(cid, str) and cid and not _is_ours(cid):
+                    _log(f"{entity_id}: now playing something else ({cid[:60]}); letting go of the SpotTube queue")
+                    room.current, room.queue = None, []
+                    save_rooms()
+                    continue
+                if not room.seen and now - room.started > 120:
+                    _log(f"{entity_id}: the speaker never started the song; dropping it")
+                    room.current = None
+                    save_rooms()
+                    continue
                 dt = min(now - room.tick, 6.0) if room.tick else 0.0
                 room.tick = now
                 dur = room.current.get("duration")
@@ -413,6 +512,35 @@ async def proxy_stream(video_id: str, request: Request, video: bool | str = Fals
     return StreamingResponse(body(), status_code=r.status_code, headers=out)
 
 
+@app.api_route("/api/mp3/{video_id}", methods=["GET", "HEAD"])
+async def mp3(video_id: str, request: Request):
+    """The same audio as MP3, converted while it streams (for AirPlay / HomePod speakers)."""
+    if not ID_RE.match(video_id):
+        raise HTTPException(400, "Bad video id")
+    headers = {"Content-Type": "audio/mpeg", "Cache-Control": "no-store", "Accept-Ranges": "none"}
+    if request.method == "HEAD":
+        return Response(status_code=200, headers=headers)
+    await get_stream(video_id)  # fail early (502) if YouTube won't give the audio
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-loglevel", "error", "-nostdin", "-i", f"http://127.0.0.1:8099/api/audio/{video_id}",
+        "-vn", "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-f", "mp3", "pipe:1",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+
+    async def body():
+        try:
+            while True:
+                chunk = await proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+
+    return StreamingResponse(body(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.api_route("/api/audio/{video_id}", methods=["GET", "HEAD"])
 async def audio(video_id: str, request: Request):
     return await proxy_stream(video_id, request)
@@ -501,7 +629,7 @@ async def video_sync(song: str, video: str):
     async with _sync_lock:  # one analysis at a time: it is the heaviest thing the app does
         if key in _sync_cache:
             return _sync_cache[key]
-        a, v = await asyncio.gather(_pcm(song, 210), _pcm(video, 300))
+        a, v = await asyncio.gather(_pcm(song, 180), _pcm(video, 260))
         res = await asyncio.to_thread(align.align, a, v)
         _log_sync = {k: (round(x, 3) if isinstance(x, float) else x) for k, x in res.items() if k != "segments"}
         print(f"SpotTube sync {key}: {_log_sync} segments={[(round(s['from']), round(s['offset'], 2)) for s in res.get('segments', [])]}", flush=True)
@@ -595,6 +723,33 @@ async def control(req: ControlReq):
         raise HTTPException(400, "Unknown action")
     save_rooms()
     return {"ok": True}
+
+
+@app.post("/api/stop_all")
+async def stop_all():
+    """Stop every speaker that is playing SpotTube and empty every queue (also for speakers that started by themselves)."""
+    stopped: list[str] = []
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.get(f"{HA_API}/states", headers=_ha_headers())
+    states = r.json() if r.status_code == 200 else []
+    for s in states:
+        eid = s.get("entity_id", "")
+        if not eid.startswith("media_player.") or s.get("state") in ("off", "unavailable", "unknown", "standby"):
+            continue
+        cid = (s.get("attributes") or {}).get("media_content_id")
+        room = rooms.get(eid)
+        ours = (isinstance(cid, str) and _is_ours(cid)) or (room is not None and room.current is not None and s.get("state") in LIVE + ("paused",))
+        if ours:
+            try:
+                await ha_call("media_stop", {"entity_id": eid})
+                stopped.append(eid)
+            except HTTPException as e:
+                _log(f"stop all: couldn't stop {eid}: {e.detail}")
+    for room in rooms.values():
+        room.current, room.queue, room.history = None, [], []
+    save_rooms()
+    _log(f"stop all: stopped {stopped or 'nothing'} and emptied every queue")
+    return {"stopped": stopped}
 
 
 @app.get("/api/now")

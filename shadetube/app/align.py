@@ -27,14 +27,20 @@ def features(pcm: np.ndarray) -> np.ndarray:
     n = (len(pcm) - NFFT) // HOP + 1
     if n < 200:
         return np.zeros((len(EDGES_HZ) - 1, 0), dtype=np.float32)
-    idx = np.arange(NFFT)[None, :] + HOP * np.arange(n)[:, None]
-    frames = pcm[idx] * np.hanning(NFFT).astype(np.float32)
-    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
     freqs = np.fft.rfftfreq(NFFT, 1 / SR)
+    masks = [(freqs >= lo) & (freqs < hi) for lo, hi in zip(EDGES_HZ[:-1], EDGES_HZ[1:])]
+    win = np.hanning(NFFT).astype(np.float32)
+    bands = np.zeros((len(masks), n), dtype=np.float32)
+    CH = 1500  # frames per block: keeps memory small on a Raspberry Pi
+    for s0 in range(0, n, CH):
+        k = min(CH, n - s0)
+        idx = np.arange(NFFT)[None, :] + HOP * (s0 + np.arange(k))[:, None]
+        power = (np.abs(np.fft.rfft(pcm[idx] * win, axis=1)) ** 2).astype(np.float32)
+        for i, mk in enumerate(masks):
+            bands[i, s0: s0 + k] = power[:, mk].sum(axis=1)
     out = []
-    for lo, hi in zip(EDGES_HZ[:-1], EDGES_HZ[1:]):
-        band = power[:, (freqs >= lo) & (freqs < hi)].sum(axis=1)
-        db = 10 * np.log10(band + 1e-9)
+    for band in bands:
+        db = 10 * np.log10(band.astype(np.float64) + 1e-9)
         db -= np.median(db)                       # a louder master of the same mix gives the same curve
         flux = np.maximum(0.0, np.diff(db, prepend=db[0]))
         flux = np.minimum(flux, 20.0)

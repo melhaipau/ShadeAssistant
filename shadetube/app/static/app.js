@@ -19,6 +19,7 @@ const I = {
   list: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h10"/></svg>',
   disc: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg>',
   heart: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 20.5l-1.4-1.3C5.9 14.9 3 12.3 3 9.1 3 6.5 5 4.5 7.5 4.5c1.7 0 3.4.9 4.5 2.3 1.1-1.4 2.8-2.3 4.5-2.3C19 4.5 21 6.5 21 9.1c0 3.2-2.9 5.8-7.6 10.1z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>',
   link: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg>',
 };
@@ -229,7 +230,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.14.0";
+const UI_VERSION = "0.14.2";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -487,6 +488,7 @@ $("#bPrev").innerHTML = I.prev;
 $("#bNext").innerHTML = I.next;
 $("#bPlay").innerHTML = I.play;
 $("#bQueue").innerHTML = I.queue;
+$("#bStop").innerHTML = I.stop;
 
 async function control(action, value) {
   if (!S.player) return toast("Pick a speaker first", true);

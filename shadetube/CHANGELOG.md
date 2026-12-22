@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.2
+- **Stop and clear all speakers** is now a square stop button in the player bar at the bottom of SpotTube, on every page, next to the queue button. It stops every speaker playing SpotTube and empties all queues.
+- Home Assistant: a new button entity "SpotTube Stop and clear all speakers" (`button.spottube_stop_and_clear_all_speakers`, or similar) you can put on any dashboard or in an automation. This part needs the HACS update and a Home Assistant restart.
+
 ## 0.14.0
 - Music videos: SpotTube now looks at many candidate videos instead of taking the first one. It prefers the **official music video**, then the **most viewed** one, and leaves out lyric videos, visualisers, official-audio uploads, covers, live versions, remixes, slowed/sped-up edits and similar. A video must match the song's title and artist and its length (within 45 seconds).
 - If a song has no real music video, SpotTube falls back to the most viewed lyric video, visualiser or official-audio video (covers, live versions, remixes etc. are still never used). Only if there is none of those does it show "No music video for this song".

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.0
+- **Soundscope visualiser.** A second look for songs with no music video, inspired by the old PlayStation CD player's Soundscope: a spinning, mirrored kaleidoscope with fading trails that reacts to the song. Bass makes it bigger and faster, the highs shift the colours.
+- A switch under the picture ("Equaliser" / "Soundscope") picks which one you see; tapping the picture also switches. Your choice is remembered on that device.
+
 ## 0.16.2
 - Fix for slow or failing music videos (and some slow songs): the log showed "Signature solving failed" and "n challenge solving failed" from yt-dlp. SpotTube had no copy of the script yt-dlp needs to solve YouTube's puzzles, so YouTube gave out throttled (slow) or missing video links. The app now installs that script (the `yt-dlp-ejs` package, updated on every start) and lets yt-dlp download it as a backup. After updating, those warnings should be gone from the log and videos should start much faster.
 

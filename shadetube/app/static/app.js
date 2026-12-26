@@ -232,7 +232,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.16.2";
+const UI_VERSION = "0.17.0";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -773,11 +773,27 @@ $("#vSyncP").onclick = () => nudge(0.5);
 
 /* A message over a dark screen with the song's cover, so the panel is never blank. */
 /* No music video: an equaliser drawn from the song's own audio (analysed by the add-on, drawn from the speaker's position). */
+const vizMode = () => { try { return localStorage.getItem("spottube.viz") === "scope" ? "scope" : "bars"; } catch { return "bars"; } };
+function setVizMode(m) {
+  try { localStorage.setItem("spottube.viz", m); } catch { /* not saved */ }
+  paintVizMode();
+}
+function paintVizMode() {
+  const m = vizMode(), n = $("#vNone");
+  n.classList.toggle("scope", m === "scope");
+  document.querySelectorAll("[data-viz]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.viz === m); b.classList.toggle("on", b.dataset.viz === m); });
+}
 function vEq(c, key) {
   const n = $("#vNone"); n.hidden = false; n.textContent = "";
   if (c && c.thumb) { const img = document.createElement("img"); img.src = c.thumb; img.alt = ""; n.append(img); }
   const cv = document.createElement("canvas"); cv.id = "vEq"; cv.setAttribute("aria-hidden", "true"); n.append(cv);
   const d = document.createElement("div"); d.className = "vcap"; d.textContent = "No music video for this song"; n.append(d);
+  const sw = document.createElement("div"); sw.className = "vmode"; sw.setAttribute("role", "group"); sw.setAttribute("aria-label", "Visualiser");
+  for (const [m, label] of [["bars", "Equaliser"], ["scope", "Soundscope"]]) {
+    const b = document.createElement("button"); b.className = "ib txt"; b.dataset.viz = m; b.textContent = label; b.onclick = () => setVizMode(m); sw.append(b);
+  }
+  n.append(sw); paintVizMode();
+  cv.onclick = () => setVizMode(vizMode() === "bars" ? "scope" : "bars");  // a tap on the picture switches too
   V.eq = { key, data: null, fps: 20, bands: 32, lvl: new Float32Array(48), peak: new Float32Array(48), failed: false, run: false };
   const eq = V.eq;
   api("viz/" + encodeURIComponent(c.id)).then((j) => {
@@ -787,6 +803,41 @@ function vEq(c, key) {
     eq.data = a; eq.fps = j.fps; eq.bands = j.bands;
   }).catch(() => { if (V.eq === eq) eq.failed = true; });  // no data: a gentle animation instead of silence
   eqStart();
+}
+/* "Soundscope": a kaleidoscope in the spirit of the old PlayStation CD player's visualiser: mirrored, spinning shapes
+   that grow with the music and leave fading trails. Bass drives the size and spin, the highs drive the colour. */
+function drawScope(g, w, h, eq, N, playing, t) {
+  const lvl = eq.lvl, avg = (a, b) => { let x = 0; for (let i = a; i < b; i++) x += lvl[i]; return x / Math.max(1, b - a); };
+  const bass = avg(0, Math.round(N * 0.2)), mid = avg(Math.round(N * 0.2), Math.round(N * 0.6)), high = avg(Math.round(N * 0.6), N);
+  eq.rot = (eq.rot || 0) + 0.004 + bass * 0.035 + (playing ? 0.002 : 0);
+  eq.hue = ((eq.hue || 200) + 0.35 + high * 4) % 360;
+  g.globalCompositeOperation = "source-over";
+  g.fillStyle = `rgba(0,0,0,${playing ? 0.14 : 0.3})`; g.fillRect(0, 0, w, h);   // fading trails
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.47, K = 8, M = 14, wedge = Math.PI / K;
+  g.save(); g.translate(cx, cy); g.globalCompositeOperation = "lighter"; g.lineJoin = "round"; g.lineCap = "round";
+  for (let k = 0; k < K * 2; k++) {
+    g.save(); g.rotate(eq.rot + (k >> 1) * wedge * 2); if (k & 1) g.scale(1, -1);   // every second slice is a mirror image
+    // the spectrum drawn as a jagged petal, slowly twisting
+    g.beginPath();
+    for (let j = 0; j <= M; j++) {
+      const f = j / M, v = lvl[Math.min(N - 1, Math.floor(f * (N - 1)))];
+      const r = R * (0.1 + 0.82 * v * (0.55 + 0.45 * f)), a = f * wedge + Math.sin(t * 0.6 + f * 3) * 0.05;
+      j ? g.lineTo(Math.cos(a) * r, Math.sin(a) * r) : g.moveTo(0, 0);
+      if (j === M) g.lineTo(Math.cos(wedge) * R * (0.12 + 0.5 * bass), Math.sin(wedge) * R * (0.12 + 0.5 * bass));
+    }
+    g.strokeStyle = `hsla(${eq.hue},90%,${52 + 18 * mid}%,${0.35 + 0.5 * mid})`; g.lineWidth = Math.max(1.2, w * 0.0025); g.stroke();
+    g.fillStyle = `hsla(${(eq.hue + 40) % 360},85%,55%,${0.05 + 0.14 * bass})`; g.fill();
+    // beads riding the petal, and a ring that beats with the bass
+    for (let j = 2; j <= M; j += 3) {
+      const f = j / M, v = lvl[Math.min(N - 1, Math.floor(f * (N - 1)))], r = R * (0.1 + 0.82 * v * (0.55 + 0.45 * f)), a = f * wedge;
+      g.fillStyle = `hsla(${(eq.hue + f * 120) % 360},95%,${60 + 15 * v}%,${0.5 + 0.5 * v})`;
+      g.beginPath(); g.arc(Math.cos(a) * r, Math.sin(a) * r, Math.max(1.5, R * 0.012 * (1 + 2.5 * v)), 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+  }
+  g.beginPath(); g.arc(0, 0, R * (0.06 + 0.16 * bass), 0, Math.PI * 2);
+  g.strokeStyle = `hsla(${(eq.hue + 180) % 360},90%,65%,${0.4 + 0.5 * bass})`; g.lineWidth = Math.max(1.5, w * 0.003); g.stroke();
+  g.restore(); g.globalCompositeOperation = "source-over";
 }
 function eqStart() {
   const eq = V.eq;
@@ -798,10 +849,12 @@ function eqStart() {
     if (V.eq !== eq || V.has !== false || !cv || $("#vNone").hidden || panel.hidden) { eq.run = false; return; }
     const dpr = window.devicePixelRatio || 1, w = Math.max(60, Math.round(cv.clientWidth * dpr)), h = Math.max(40, Math.round(cv.clientHeight * dpr));
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-    const g = cv.getContext("2d"); g.clearRect(0, 0, w, h);
+    const g = cv.getContext("2d"), mode = vizMode();
+    if (eq.mode !== mode) { g.clearRect(0, 0, w, h); eq.mode = mode; }
+    if (mode === "bars") g.clearRect(0, 0, w, h);
     const playing = n && n.state === "playing";
     const song = n ? (n.position || 0) + (playing ? (Date.now() - (S.nowAt || Date.now())) / 1000 : 0) : 0;
-    const N = Math.min(eq.bands, w / dpr < 420 ? 24 : 32), t = performance.now() / 1000;
+    const N = mode === "scope" ? eq.bands : Math.min(eq.bands, w / dpr < 420 ? 24 : 32), t = performance.now() / 1000;
     for (let i = 0; i < N; i++) {
       let target = 0;
       if (playing) {
@@ -814,6 +867,7 @@ function eqStart() {
       eq.lvl[i] += (target - eq.lvl[i]) * (target > eq.lvl[i] ? 0.6 : 0.14);
       eq.peak[i] = Math.max(eq.lvl[i], eq.peak[i] - 0.006);
     }
+    if (mode === "scope") { drawScope(g, w, h, eq, N, playing, t); requestAnimationFrame(frame); return; }
     const gap = Math.max(3, w * 0.006), bw = (w - gap * (N - 1)) / N, r = Math.min(bw / 2, 8 * dpr);
     g.fillStyle = accent;
     for (let i = 0; i < N; i++) {

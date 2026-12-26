@@ -269,6 +269,11 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 #vNone img{max-width:min(40%,260px);max-height:40%;border-radius:12px;object-fit:cover}
 #vEq{width:min(92%,900px);flex:1 1 0;min-height:60px;max-height:50%}
 .vcap{font-size:.8rem;color:var(--mute)}
+.vmode{display:flex;gap:6px}
+.vmode .ib.txt{height:30px;border:1px solid var(--line)}
+#vEq{cursor:pointer}
+#vNone.scope img{display:none}
+#vNone.scope #vEq{max-height:none;width:min(100%,100vh);flex:1 1 0}
 #vpanel:not(.full):not(.page) #vNone img{max-height:30%}
 
 .ver{margin-top:8px;font-size:.72rem;color:var(--mute);opacity:.8}

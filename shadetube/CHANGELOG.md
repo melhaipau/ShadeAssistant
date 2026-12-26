@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.0
+- **Equaliser for songs with no music video.** Instead of a blank "No music video" note, the video view now shows the cover and a live graphic equaliser. SpotTube analyses the song's audio once and draws 24-32 bars that follow the song's position on your speaker; they drop to zero when you pause. (If the analysis fails, the bars move with a gentle animation instead.)
+- Auto full screen now stays up for songs without a video and shows the equaliser, so a tablet display never drops back to the normal page between songs.
+
 ## 0.15.1
 - **Save to my playlists**: open a playlist you found in search and press the new "Save to my playlists" button. It then appears on the Playlists page under "Saved from search" (press the button again to remove it). Works with or without Spotify connected. These saved playlists live in SpotTube; they are not created in your Spotify account.
 

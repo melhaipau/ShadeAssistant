@@ -232,7 +232,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.15.1";
+const UI_VERSION = "0.16.0";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -772,6 +772,64 @@ $("#vSyncM").onclick = () => nudge(-0.5);
 $("#vSyncP").onclick = () => nudge(0.5);
 
 /* A message over a dark screen with the song's cover, so the panel is never blank. */
+/* No music video: an equaliser drawn from the song's own audio (analysed by the add-on, drawn from the speaker's position). */
+function vEq(c, key) {
+  const n = $("#vNone"); n.hidden = false; n.textContent = "";
+  if (c && c.thumb) { const img = document.createElement("img"); img.src = c.thumb; img.alt = ""; n.append(img); }
+  const cv = document.createElement("canvas"); cv.id = "vEq"; cv.setAttribute("aria-hidden", "true"); n.append(cv);
+  const d = document.createElement("div"); d.className = "vcap"; d.textContent = "No music video for this song"; n.append(d);
+  V.eq = { key, data: null, fps: 20, bands: 32, lvl: new Float32Array(48), peak: new Float32Array(48), failed: false, run: false };
+  const eq = V.eq;
+  api("viz/" + encodeURIComponent(c.id)).then((j) => {
+    if (V.eq !== eq) return;
+    const bin = atob(j.data), a = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    eq.data = a; eq.fps = j.fps; eq.bands = j.bands;
+  }).catch(() => { if (V.eq === eq) eq.failed = true; });  // no data: a gentle animation instead of silence
+  eqStart();
+}
+function eqStart() {
+  const eq = V.eq;
+  if (!eq || eq.run || V.has !== false || V.key !== eq.key) return;
+  eq.run = true;
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#ddff47";
+  const frame = () => {
+    const cv = $("#vEq"), n = S.now, panel = $("#vpanel");
+    if (V.eq !== eq || V.has !== false || !cv || $("#vNone").hidden || panel.hidden) { eq.run = false; return; }
+    const dpr = window.devicePixelRatio || 1, w = Math.max(60, Math.round(cv.clientWidth * dpr)), h = Math.max(40, Math.round(cv.clientHeight * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const g = cv.getContext("2d"); g.clearRect(0, 0, w, h);
+    const playing = n && n.state === "playing";
+    const song = n ? (n.position || 0) + (playing ? (Date.now() - (S.nowAt || Date.now())) / 1000 : 0) : 0;
+    const N = Math.min(eq.bands, w / dpr < 420 ? 24 : 32), t = performance.now() / 1000;
+    for (let i = 0; i < N; i++) {
+      let target = 0;
+      if (playing) {
+        if (eq.data) {
+          const f = Math.floor(song * eq.fps), b = Math.floor((i * eq.bands) / N);
+          const v0 = eq.data[f * eq.bands + b], v1 = eq.data[(f + 1) * eq.bands + b];
+          target = ((v0 === undefined ? 0 : v0) * 0.6 + (v1 === undefined ? v0 || 0 : v1) * 0.4) / 255;
+        } else if (eq.failed) target = 0.3 + 0.28 * Math.sin(t * 3 + i * 0.7) * Math.sin(t * 1.3 + i * 0.25);
+      }
+      eq.lvl[i] += (target - eq.lvl[i]) * (target > eq.lvl[i] ? 0.6 : 0.14);
+      eq.peak[i] = Math.max(eq.lvl[i], eq.peak[i] - 0.006);
+    }
+    const gap = Math.max(3, w * 0.006), bw = (w - gap * (N - 1)) / N, r = Math.min(bw / 2, 8 * dpr);
+    g.fillStyle = accent;
+    for (let i = 0; i < N; i++) {
+      const x = i * (bw + gap), bh = Math.max(r * 2, eq.lvl[i] * h * 0.92);
+      g.globalAlpha = 0.45 + 0.55 * eq.lvl[i];
+      g.beginPath(); g.roundRect ? g.roundRect(x, h - bh, bw, bh, r) : g.rect(x, h - bh, bw, bh); g.fill();
+      g.globalAlpha = 0.9;
+      g.fillRect(x, h - Math.max(bh + 6 * dpr, eq.peak[i] * h * 0.92 + 6 * dpr), bw, Math.max(2, 3 * dpr));
+    }
+    g.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+setInterval(eqStart, 500);  // picks the drawing up again after the panel was hidden and shown
+
 function vNote(c, text) {
   const n = $("#vNone"); n.hidden = false; n.textContent = "";
   if (c && c.thumb) { const img = document.createElement("img"); img.src = c.thumb; img.alt = ""; n.append(img); }
@@ -786,7 +844,7 @@ async function syncVideoInner() {
   $("#bVideo").setAttribute("aria-pressed", V.open);
   $("#bVideo").classList.toggle("on", V.open);
   panel.classList.toggle("page", page);
-  const want = V.open || page || fsElement() === panel || (V.auto && V.has === true && !V.exited);  // never hide the element that is full screen
+  const want = V.open || page || fsElement() === panel || (V.auto && V.has !== null && !V.exited);  // never hide the element that is full screen
   panel.hidden = !(want && c);
   $("#vAuto").setAttribute("aria-pressed", V.auto); $("#vAuto").classList.toggle("on", V.auto);
   const e = $("#vEmpty"); if (e) e.hidden = !!c;
@@ -800,7 +858,7 @@ async function syncVideoInner() {
   $("#vFill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
   const key = c.id || c.title + c.artist;
   if (V.key === key) return;
-  V.key = key; V.vid = null; V.off = loadOff(); V.segs = null; V.syncing = false; V.lat = loadLat(); showOff(); V.has = null; V.exited = false; applyAuto();
+  V.eq = null; V.key = key; V.vid = null; V.off = loadOff(); V.segs = null; V.syncing = false; V.lat = loadLat(); showOff(); V.has = null; V.exited = false; applyAuto();
   $("#vTitle").textContent = c.title + " · " + c.artist;
   clearTimeout(V.dog);
   vid.pause(); vid.hidden = true;  // the old picture goes away; a new source replaces it only once one is found
@@ -810,7 +868,7 @@ async function syncVideoInner() {
     if (c.duration) q.set("duration", c.duration);
     const info = await api("video/info?" + q);
     if (V.key !== key) return;
-    if (!info.video_id) { vNote(c, "No music video for this song"); V.has = false; applyAuto(); syncVideo(); return; }
+    if (!info.video_id) { V.has = false; vEq(c, key); applyAuto(); syncVideo(); return; }
     V.vid = info.video_id; V.lite = false; V.has = true; V.segs = null; V.lat = loadLat();
     loadVideo(vid); applyAuto(); syncVideo();
     loadSync(c, key);
@@ -823,7 +881,7 @@ async function syncVideoInner() {
 function applyAuto() {
   const p = $("#vpanel");
   if (!V.auto) { p.classList.remove("full"); return; }
-  const full = V.has === true && !V.exited;
+  const full = V.has !== null && !V.exited;  // a song without a video gets the equaliser, so the view stays up
   p.classList.toggle("full", full);
   vWake();
 }

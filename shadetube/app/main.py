@@ -720,6 +720,35 @@ async def video_sync(song: str, video: str):
         return res
 
 
+_viz_cache: dict[str, dict] = {}
+
+
+@app.get("/api/viz/{song_id}")
+async def viz(song_id: str):
+    """Equaliser levels for a song (see viz.py): {fps, bands, data: base64 of frames x bands bytes}."""
+    if not ID_RE.match(song_id):
+        raise HTTPException(400, "Bad video id")
+    if song_id in _viz_cache:
+        return _viz_cache[song_id]
+    try:
+        import viz as vz  # needs numpy
+    except ImportError:
+        raise HTTPException(501, "numpy isn't installed in this app")
+    async with _sync_lock:  # shares the one-heavy-job-at-a-time lock with the video sync
+        if song_id in _viz_cache:
+            return _viz_cache[song_id]
+        pcm = await _pcm(song_id, 600)
+        levels = await asyncio.to_thread(vz.analyse, pcm)
+        if not len(levels):
+            raise HTTPException(502, "Couldn't read the song's audio")
+        import base64
+        res = {"fps": vz.FPS, "bands": vz.BANDS, "data": base64.b64encode(levels.tobytes()).decode()}
+        if len(_viz_cache) >= 12:
+            _viz_cache.pop(next(iter(_viz_cache)))
+        _viz_cache[song_id] = res
+        return res
+
+
 @app.api_route("/api/video/{video_id}", methods=["GET", "HEAD"])
 async def video_stream(video_id: str, request: Request, lite: bool = False):
     """lite=1: a smaller (480p, H.264) picture for devices that can't play the 720p one."""

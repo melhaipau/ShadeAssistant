@@ -232,7 +232,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.17.0";
+const UI_VERSION = "0.17.2";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -808,35 +808,53 @@ function vEq(c, key) {
    that grow with the music and leave fading trails. Bass drives the size and spin, the highs drive the colour. */
 function drawScope(g, w, h, eq, N, playing, t) {
   const lvl = eq.lvl, avg = (a, b) => { let x = 0; for (let i = a; i < b; i++) x += lvl[i]; return x / Math.max(1, b - a); };
-  const bass = avg(0, Math.round(N * 0.2)), mid = avg(Math.round(N * 0.2), Math.round(N * 0.6)), high = avg(Math.round(N * 0.6), N);
-  eq.rot = (eq.rot || 0) + 0.004 + bass * 0.035 + (playing ? 0.002 : 0);
-  eq.hue = ((eq.hue || 200) + 0.35 + high * 4) % 360;
+  const bass = Math.min(1, avg(0, Math.round(N * 0.2)) * 1.3), mid = Math.min(1, avg(Math.round(N * 0.2), Math.round(N * 0.6)) * 1.3), high = Math.min(1, avg(Math.round(N * 0.6), N) * 1.4);
+  const kick = Math.max(0, bass - (eq.prevBass || 0));  // a sudden rise in the bass = a beat
+  eq.prevBass = bass;
+  eq.rot = (eq.rot || 0) + 0.007 + bass * 0.06 + kick * 0.15;
+  eq.rot2 = (eq.rot2 || 0) - 0.005 - mid * 0.045;
+  eq.zoom = (eq.zoom || 1) + ((1 + bass * 0.3 + kick * 0.5) - (eq.zoom || 1)) * 0.3;
+  eq.hue = ((eq.hue || 200) + 0.5 + high * 6 + kick * 25) % 360;
+  eq.rings = (eq.rings || []).filter((r) => r.a > 0.03);
+  if (playing && kick > 0.12) eq.rings.push({ r: 0.05, a: 0.9 });
   g.globalCompositeOperation = "source-over";
-  g.fillStyle = `rgba(0,0,0,${playing ? 0.14 : 0.3})`; g.fillRect(0, 0, w, h);   // fading trails
-  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.47, K = 8, M = 14, wedge = Math.PI / K;
-  g.save(); g.translate(cx, cy); g.globalCompositeOperation = "lighter"; g.lineJoin = "round"; g.lineCap = "round";
-  for (let k = 0; k < K * 2; k++) {
-    g.save(); g.rotate(eq.rot + (k >> 1) * wedge * 2); if (k & 1) g.scale(1, -1);   // every second slice is a mirror image
-    // the spectrum drawn as a jagged petal, slowly twisting
-    g.beginPath();
-    for (let j = 0; j <= M; j++) {
-      const f = j / M, v = lvl[Math.min(N - 1, Math.floor(f * (N - 1)))];
-      const r = R * (0.1 + 0.82 * v * (0.55 + 0.45 * f)), a = f * wedge + Math.sin(t * 0.6 + f * 3) * 0.05;
-      j ? g.lineTo(Math.cos(a) * r, Math.sin(a) * r) : g.moveTo(0, 0);
-      if (j === M) g.lineTo(Math.cos(wedge) * R * (0.12 + 0.5 * bass), Math.sin(wedge) * R * (0.12 + 0.5 * bass));
-    }
-    g.strokeStyle = `hsla(${eq.hue},90%,${52 + 18 * mid}%,${0.35 + 0.5 * mid})`; g.lineWidth = Math.max(1.2, w * 0.0025); g.stroke();
-    g.fillStyle = `hsla(${(eq.hue + 40) % 360},85%,55%,${0.05 + 0.14 * bass})`; g.fill();
-    // beads riding the petal, and a ring that beats with the bass
-    for (let j = 2; j <= M; j += 3) {
-      const f = j / M, v = lvl[Math.min(N - 1, Math.floor(f * (N - 1)))], r = R * (0.1 + 0.82 * v * (0.55 + 0.45 * f)), a = f * wedge;
-      g.fillStyle = `hsla(${(eq.hue + f * 120) % 360},95%,${60 + 15 * v}%,${0.5 + 0.5 * v})`;
-      g.beginPath(); g.arc(Math.cos(a) * r, Math.sin(a) * r, Math.max(1.5, R * 0.012 * (1 + 2.5 * v)), 0, Math.PI * 2); g.fill();
-    }
-    g.restore();
+  g.fillStyle = `rgba(0,0,0,${playing ? 0.26 : 0.35})`; g.fillRect(0, 0, w, h);   // fading trails
+  const R = Math.min(w, h) * 0.64 * eq.zoom;
+  g.save(); g.translate(w / 2, h / 2); g.globalCompositeOperation = "lighter"; g.lineJoin = "round"; g.lineCap = "round";
+  // beat rings spreading outwards
+  for (const ring of eq.rings) {
+    g.beginPath(); g.arc(0, 0, R * ring.r, 0, Math.PI * 2);
+    g.strokeStyle = `hsla(${(eq.hue + 150) % 360},90%,62%,${ring.a})`; g.lineWidth = Math.max(2, w * 0.004 * ring.a * 2); g.stroke();
+    ring.r += 0.03 + kick * 0.05; ring.a *= 0.93;
   }
-  g.beginPath(); g.arc(0, 0, R * (0.06 + 0.16 * bass), 0, Math.PI * 2);
-  g.strokeStyle = `hsla(${(eq.hue + 180) % 360},90%,65%,${0.4 + 0.5 * bass})`; g.lineWidth = Math.max(1.5, w * 0.003); g.stroke();
+  // two layers: a big one and a smaller, faster one turning the other way
+  const layers = [{ K: 8, rot: eq.rot, scale: 1, hue: 0, from: 0 }, { K: 12, rot: eq.rot2, scale: 0.55, hue: 120, from: 4 }];
+  const M = 16;
+  for (const L of layers) {
+    const wedge = Math.PI / L.K;
+    for (let k = 0; k < L.K * 2; k++) {
+      g.save(); g.rotate(L.rot + (k >> 1) * wedge * 2); if (k & 1) g.scale(1, -1);   // every second slice is a mirror image
+      g.beginPath();
+      const pt = (j) => {
+        const f = j / M, v = Math.min(1, lvl[Math.min(N - 1, Math.floor(f * (N - 1)))] * 1.35);
+        const r = R * L.scale * (0.08 + 0.9 * v * (0.5 + 0.5 * f)) * (1 + 0.12 * Math.sin(t * 4 + f * 9 + L.hue) * mid);
+        const a = f * wedge + Math.sin(t * 1.2 + f * 4 + L.hue) * (0.04 + 0.1 * mid);
+        return [Math.cos(a) * r, Math.sin(a) * r, v, f];
+      };
+      for (let j = 0; j <= M; j++) { const [x, y] = pt(j); j ? g.lineTo(x, y) : g.moveTo(0, 0); if (j) g.lineTo(x, y); }
+      g.closePath();
+      g.strokeStyle = `hsla(${(eq.hue + L.hue) % 360},90%,${50 + 12 * mid}%,${0.35 + 0.4 * mid})`; g.lineWidth = Math.max(1.5, w * 0.0025); g.stroke();
+      g.fillStyle = `hsla(${(eq.hue + L.hue + 40) % 360},85%,50%,${0.03 + 0.09 * bass})`; g.fill();
+      for (let j = 2 + (L.from % 3); j <= M; j += 3) {   // beads riding the petal
+        const [x, y, v, f] = pt(j);
+        g.fillStyle = `hsla(${(eq.hue + L.hue + f * 120) % 360},95%,${52 + 10 * v}%,${0.3 + 0.4 * v})`;
+        g.beginPath(); g.arc(x, y, Math.max(1.5, R * 0.006 * L.scale * (1 + 2.5 * v)), 0, Math.PI * 2); g.fill();
+      }
+      g.restore();
+    }
+  }
+  g.beginPath(); g.arc(0, 0, R * (0.05 + 0.18 * bass), 0, Math.PI * 2);
+  g.strokeStyle = `hsla(${(eq.hue + 180) % 360},90%,65%,${0.4 + 0.5 * bass})`; g.lineWidth = Math.max(1.5, w * 0.004); g.stroke();
   g.restore(); g.globalCompositeOperation = "source-over";
 }
 function eqStart() {

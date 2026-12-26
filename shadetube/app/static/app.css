@@ -272,8 +272,15 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 .vmode{display:flex;gap:6px}
 .vmode .ib.txt{height:30px;border:1px solid var(--line)}
 #vEq{cursor:pointer}
+#vpanel.full #vNone,#vpanel:fullscreen #vNone{box-sizing:border-box;height:100%;padding:60px 16px 130px}  /* the header and controls float over the picture here: keep the caption and switch clear of them */
 #vNone.scope img{display:none}
-#vNone.scope #vEq{max-height:none;width:min(100%,100vh);flex:1 1 0}
+#vNone{position:relative}
+#vNone.scope #vEq{position:absolute;top:0;left:0;width:100%;height:100%;max-height:none}  /* the picture fills the whole area; the caption and switch sit on top */
+#vNone.scope .vcap,#vNone.scope .vmode{position:relative;z-index:1}
+#vNone.scope .vcap{background:rgba(0,0,0,.55);padding:3px 10px;border-radius:999px}
+#vNone.scope .vmode .ib.txt{background:rgba(0,0,0,.6)}
+#vNone.scope .vmode .ib.txt.on{background:var(--accent)}
+#vNone.scope{justify-content:flex-end}
 #vpanel:not(.full):not(.page) #vNone img{max-height:30%}
 
 .ver{margin-top:8px;font-size:.72rem;color:var(--mute);opacity:.8}

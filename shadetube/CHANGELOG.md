@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.2
+- Soundscope is now much bigger: it fills the whole video area (and spills past the edges), with the caption and switch on top.
+- More movement: it zooms and kicks on every bass beat, spins faster, sends out rings on beats, wobbles with the mids, and has a second, smaller layer turning the opposite way.
+
+## 0.17.1
+- Fix: in full screen, the Equaliser / Soundscope switch and caption were hidden under the player controls at the bottom. They now sit above the controls.
+
 ## 0.17.0
 - **Soundscope visualiser.** A second look for songs with no music video, inspired by the old PlayStation CD player's Soundscope: a spinning, mirrored kaleidoscope with fading trails that reacts to the song. Bass makes it bigger and faster, the highs shift the colours.
 - A switch under the picture ("Equaliser" / "Soundscope") picks which one you see; tapping the picture also switches. Your choice is remembered on that device.

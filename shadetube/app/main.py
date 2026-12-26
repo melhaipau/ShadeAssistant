@@ -66,6 +66,9 @@ def _resolve(video_id: str, video: bool | str = False) -> dict:
         "noplaylist": True,
         "skip_download": True,
         "js_runtimes": {"node": {}},
+        # YouTube's "n" and signature puzzles need yt-dlp's solver script. The yt-dlp-ejs package carries it; downloading it is the fallback.
+        # Without it the video links come back slow (throttled) or missing.
+        "remote_components": ["ejs:github"],
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)

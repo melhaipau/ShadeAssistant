@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.16.2
+- Fix for slow or failing music videos (and some slow songs): the log showed "Signature solving failed" and "n challenge solving failed" from yt-dlp. SpotTube had no copy of the script yt-dlp needs to solve YouTube's puzzles, so YouTube gave out throttled (slow) or missing video links. The app now installs that script (the `yt-dlp-ejs` package, updated on every start) and lets yt-dlp download it as a backup. After updating, those warnings should be gone from the log and videos should start much faster.
+
 ## 0.16.1
 - Fix: a music video that was slow to start could show "The video isn't loading (network 2, ready 1)" with a small square at the top of the page, even though it was still on its way. SpotTube now waits for a slow start (the title shows "loading video…") and only switches to the smaller picture if nothing at all has arrived after 12 seconds. The message appears only after a full minute. If the video arrives late, the message goes away on its own.
 - The video's address is now looked up as soon as the video is found, so videos start sooner.

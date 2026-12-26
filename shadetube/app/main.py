@@ -662,6 +662,14 @@ async def video_info(id: str, title: str = "", artist: str = "", duration: int |
         raise HTTPException(400, "Bad video id")
     if id not in _video_cache:
         _video_cache[id] = await asyncio.to_thread(_find_video, id, title, artist, duration)
+    vid = _video_cache[id].get("video_id")
+    if vid and ID_RE.match(vid):
+        async def warm():  # look up the stream address now, so the video starts as soon as the page asks for it
+            try:
+                await get_stream(vid, True)
+            except Exception:
+                pass
+        asyncio.create_task(warm())
     return _video_cache[id]
 
 

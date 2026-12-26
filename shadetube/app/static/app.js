@@ -232,7 +232,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.16.0";
+const UI_VERSION = "0.16.1";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -899,11 +899,24 @@ function loadVideo(vid) {
   vid.src = new URL("api/video/" + V.vid + (V.lite ? "?lite=1" : ""), document.baseURI).href;
   vid.load();
   clearTimeout(V.dog);
-  V.dog = setTimeout(() => {  // nothing to show after 8 s: say why instead of a blank screen
-    if (V.key === key && vid.readyState < 2 && !vid.error) {
-      if (!V.lite) { V.lite = true; loadVideo(vid); } else vMsg(`The video isn't loading (network ${vid.networkState}, ready ${vid.readyState}).`);
-    }
-  }, 8000);
+  // A slow start is not a failure: the add-on has to look the stream up first. Keep waiting while the browser is still loading;
+  // switch to the smaller picture only if nothing at all (not even the video's header) arrived, and say so only after a long wait.
+  const t0 = Date.now();
+  const tick = () => {
+    if (V.key !== key || V.vid == null) return;
+    if (vid.readyState >= 3 || (vid.readyState >= 2 && vid.paused)) { setBuf(false); return; }
+    const waited = (Date.now() - t0) / 1000;
+    if (vid.readyState === 0 && waited >= 12 && !V.lite) { V.lite = true; loadVideo(vid); return; }
+    if (waited >= 60 && !vid.error) { vMsg(`The video isn't loading (network ${vid.networkState}, ready ${vid.readyState}).`); return; }
+    setBuf(waited >= 2);
+    V.dog = setTimeout(tick, 1500);
+  };
+  V.dog = setTimeout(tick, 1500);
+}
+function setBuf(on) {
+  const t = $("#vTitle"), c = S.now && S.now.current; if (!t || !c) return;
+  const base = c.title + " · " + c.artist, want = on ? base + " · loading video…" : base;
+  if (t.textContent !== want) t.textContent = want;
 }
 function vMsg(text, tap) {
   const msg = $("#vNone");
@@ -921,7 +934,9 @@ $("#vid").addEventListener("error", () => {
   v.hidden = true;
   vMsg(`This device couldn't play the video (error ${code || "?"}${code === 4 ? ": format not supported" : ""}).`);
 });
-$("#vid").addEventListener("playing", () => { clearTimeout(V.dog); });
+const vReady = () => { clearTimeout(V.dog); setBuf(false); if (V.has === true && V.vid) { $("#vNone").hidden = true; $("#vid").hidden = false; } };  // a late start clears any "isn't loading" text
+$("#vid").addEventListener("playing", vReady);
+$("#vid").addEventListener("canplay", vReady);
 
 /* Keeps the picture on the speaker's position (the add-on polls it every 2 s; we run it forward between polls). */
 function videoTick(force) {

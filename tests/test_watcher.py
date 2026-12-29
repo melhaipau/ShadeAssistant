@@ -149,7 +149,35 @@ async def foreign_and_restart():
     main.rooms.clear(); main.QUEUE_FILE = path; main.load_rooms()
     check("restart: queue kept, current song not resumed", main.rooms["media_player.y"].current is None and len(main.rooms["media_player.y"].queue) == 1)
 
+async def refused_then_ok():
+    """A speaker that just finished a song refuses the next command a couple of times: the same song is retried, not skipped."""
+    real_sleep = asyncio.sleep
+    async def no_wait(_): await real_sleep(0)
+    main.asyncio.sleep = no_wait
+    calls = {"n": 0}
+    async def flaky(entity, room, track):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise main.HTTPException(502, "Home Assistant said: {\"message\":\"The data provided is invalid or could not be processed.\"}")
+        STARTED.append(track["title"]); room.current = track
+    main.start_track = flaky
+    room = main.Room(); room.current = {"title": "A"}; room.queue = [{"title": "B"}, {"title": "C"}]; STARTED.clear()
+    await main.advance("media_player.x", room)
+    check("refused twice then accepted: the same song plays, none skipped", STARTED == ["B"] and [t["title"] for t in room.queue] == ["C"] and calls["n"] == 3)
+    check("history keeps the finished song once", [t["title"] for t in room.history] == ["A"])
+    async def always(entity, room, track):
+        raise main.HTTPException(502, "Home Assistant said: nope")
+    main.start_track = always
+    room = main.Room(); room.current = {"title": "A"}; room.queue = [{"title": "B"}, {"title": "C"}]
+    try:
+        await main.advance("media_player.x", room); raised = False
+    except main.HTTPException:
+        raised = True
+    check("still refused: song kept at the front of the queue and the watcher backs off", raised and [t["title"] for t in room.queue] == ["B", "C"] and room.retry_at > 0)
+    main.asyncio.sleep, main.start_track = real_sleep, fake_start
+
 asyncio.run(main_())
+asyncio.run(refused_then_ok())
 asyncio.run(foreign_and_restart())
 asyncio.run(mp3_fallback())
 asyncio.run(group_fanout())

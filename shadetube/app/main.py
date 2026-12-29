@@ -192,6 +192,7 @@ class Room:
         self.tick = 0.0        # when the watcher last looked at this room
         self.seen = False      # has the speaker been seen playing this track
         self.last_note = ""
+        self.retry_at = 0.0    # after a failed start of the next song, the watcher waits until then
 
 
 rooms: dict[str, Room] = {}
@@ -342,11 +343,26 @@ async def start_track(entity_id: str, room: Room, track: dict) -> None:
 
 
 async def advance(entity_id: str, room: Room) -> None:
-    if room.current:
+    if room.current and (not room.history or room.history[-1] != room.current):
         room.history.append(room.current)
         room.history = room.history[-50:]
     if room.queue:
-        await start_track(entity_id, room, room.queue.pop(0))
+        track = room.queue.pop(0)
+        # A speaker that has only just finished a song can refuse the next command for a few seconds (Home Assistant answers
+        # "data invalid"). Try the same song again shortly instead of losing it, and put it back if it still won't go.
+        for attempt in range(1, 5):
+            try:
+                await start_track(entity_id, room, track)
+                return
+            except HTTPException as e:
+                if e.status_code != 502 or "Home Assistant said" not in str(e.detail):
+                    raise
+                if attempt == 4:
+                    room.queue.insert(0, track)
+                    room.retry_at = time.monotonic() + 15
+                    raise
+                _log(f"{entity_id}: the speaker refused '{track.get('title')}' ({e.detail[:80]}); trying again in 3s ({attempt}/3)")
+                await asyncio.sleep(3)
     else:
         room.current = None
         await ha_call("media_stop", {"entity_id": entity_id})
@@ -378,6 +394,8 @@ async def watcher() -> None:
                     continue
                 state = st["state"]
                 now = time.monotonic()
+                if now < room.retry_at:
+                    continue
                 # Is the speaker still on OUR song? If it was handed something else (Siri, AirPlay, another app, an
                 # automation) the old queue must not take it back over when that ends.
                 cid = (st.get("attributes") or {}).get("media_content_id")

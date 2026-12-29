@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.1
+- Fix: after a song finished, the next few songs could be skipped one after another with "The data provided is invalid or could not be processed". A speaker that has only just finished a song can refuse the next command for a few seconds, and each refusal used to throw that song away. SpotTube now tries the same song again (up to 3 more times, 3 seconds apart) and only gives up after that, keeping the song at the front of the queue and pausing for 15 seconds before the next attempt.
+
 ## 0.18.0
 - Fix for the tablet freezing on a white screen while the music keeps playing. The visualisers were being drawn at the tablet's full screen resolution, 60 times a second, which can overwhelm its graphics memory. They are now drawn at a smaller size (and about 30 times a second on touch screens) and stretched up, which looks the same but is far lighter.
 - New **SD / HD** button on the video panel. Touch screens now start with the lighter 480p picture; tap it for HD (up to 720p). Computers start with HD. Your choice is remembered per device.

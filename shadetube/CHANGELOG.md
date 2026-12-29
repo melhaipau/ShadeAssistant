@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.2
+- Fix: pressing play (on a song, or the play button in the player bar) right after stopping or clearing the speakers could fail with an error ("502 Bad Gateway" in the log) because the speaker refuses new commands for a few seconds. Playing a song now retries up to 3 more times, 3 seconds apart, and the player bar's play button retries too, so it just starts a few seconds late instead of failing.
+
 ## 0.18.1
 - Fix: after a song finished, the next few songs could be skipped one after another with "The data provided is invalid or could not be processed". A speaker that has only just finished a song can refuse the next command for a few seconds, and each refusal used to throw that song away. SpotTube now tries the same song again (up to 3 more times, 3 seconds apart) and only gives up after that, keeping the song at the front of the queue and pausing for 15 seconds before the next attempt.
 

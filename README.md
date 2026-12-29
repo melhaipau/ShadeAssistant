@@ -156,6 +156,8 @@ Add `enqueue: add` to queue instead of playing now.
 - **"Sign in to confirm you're not a bot" in the log:** YouTube sometimes refuses the app's lookups. SpotTube retries and falls back to the normal picture, but if it keeps happening, export a
   `cookies.txt` from a browser that is logged in to YouTube (a "cookies.txt" browser extension does this) and put it at `share/spottube/cookies.txt` in your Home Assistant `share` folder.
   SpotTube copies and uses it automatically. Use a spare Google account if you'd rather not use your main one.
+- **A speaker refuses a song right after another stopped** (log: "The data provided is invalid", or a 502 when you press play): speakers often refuse commands for a few seconds after finishing or being stopped.
+  SpotTube retries the same song (3 more times, 3 seconds apart) rather than skipping it or failing; the song then starts a few seconds late.
 - **Speakers play something at random:** use **Stop and clear all speakers**. Rooms no longer resume their last song after a restart.
 - **See what the app is doing:** the app log prints "SpotTube watcher", "SpotTube sync" and fallback lines; `<app-url>/api/debug/rooms` shows each speaker's state.
 - Speakers must reach `base_url` over your LAN.

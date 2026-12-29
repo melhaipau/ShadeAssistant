@@ -342,27 +342,44 @@ async def start_track(entity_id: str, room: Room, track: dict) -> None:
     room.played, room.tick, room.seen = 0.0, time.monotonic(), False
 
 
+async def start_with_retry(entity_id: str, room: Room, track: dict, tries: int = 4) -> None:
+    """start_track, but if Home Assistant refuses (a speaker that has only just stopped or finished often does for a few seconds)
+    try the same song again shortly instead of failing."""
+    for attempt in range(1, tries + 1):
+        try:
+            await start_track(entity_id, room, track)
+            return
+        except HTTPException as e:
+            if e.status_code != 502 or "Home Assistant said" not in str(e.detail) or attempt == tries:
+                raise
+            _log(f"{entity_id}: the speaker refused '{track.get('title')}' ({str(e.detail)[:80]}); trying again in 3s ({attempt}/{tries - 1})")
+            await asyncio.sleep(3)
+
+
+async def ha_call_retry(service: str, data: dict, tries: int = 3) -> None:
+    for attempt in range(1, tries + 1):
+        try:
+            await ha_call(service, data)
+            return
+        except HTTPException as e:
+            if attempt == tries:
+                raise
+            await asyncio.sleep(2)
+
+
 async def advance(entity_id: str, room: Room) -> None:
     if room.current and (not room.history or room.history[-1] != room.current):
         room.history.append(room.current)
         room.history = room.history[-50:]
     if room.queue:
         track = room.queue.pop(0)
-        # A speaker that has only just finished a song can refuse the next command for a few seconds (Home Assistant answers
-        # "data invalid"). Try the same song again shortly instead of losing it, and put it back if it still won't go.
-        for attempt in range(1, 5):
-            try:
-                await start_track(entity_id, room, track)
-                return
-            except HTTPException as e:
-                if e.status_code != 502 or "Home Assistant said" not in str(e.detail):
-                    raise
-                if attempt == 4:
-                    room.queue.insert(0, track)
-                    room.retry_at = time.monotonic() + 15
-                    raise
-                _log(f"{entity_id}: the speaker refused '{track.get('title')}' ({e.detail[:80]}); trying again in 3s ({attempt}/3)")
-                await asyncio.sleep(3)
+        try:
+            await start_with_retry(entity_id, room, track)
+        except HTTPException as e:
+            if e.status_code == 502 and "Home Assistant said" in str(e.detail):
+                room.queue.insert(0, track)  # keep the song and let the watcher try again after a pause
+                room.retry_at = time.monotonic() + 15
+            raise
     else:
         room.current = None
         await ha_call("media_stop", {"entity_id": entity_id})
@@ -862,7 +879,7 @@ async def play(req: PlayReq):
         if room.current:
             room.history.append(room.current)
         room.queue = tracks[1:]
-        await start_track(req.entity_id, room, tracks[0])
+        await start_with_retry(req.entity_id, room, tracks[0])
     save_rooms()
     return {"ok": True, "queued": len(room.queue)}
 
@@ -884,7 +901,7 @@ async def control(req: ControlReq):
                 room.queue.insert(0, room.current)
             await start_track(ent, room, room.history.pop())
     elif req.action == "play":
-        await ha_call("media_play", {"entity_id": ent})
+        await ha_call_retry("media_play", {"entity_id": ent})
     elif req.action == "pause":
         await ha_call("media_pause", {"entity_id": ent})
     elif req.action == "stop":

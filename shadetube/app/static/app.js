@@ -232,7 +232,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.17.2";
+const UI_VERSION = "0.18.0";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -862,10 +862,14 @@ function eqStart() {
   if (!eq || eq.run || V.has !== false || V.key !== eq.key) return;
   eq.run = true;
   const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#ddff47";
+  let skip = false;
   const frame = () => {
+    if (coarse && (skip = !skip)) { requestAnimationFrame(frame); return; }   // about 30 pictures a second on a tablet
     const cv = $("#vEq"), n = S.now, panel = $("#vpanel");
     if (V.eq !== eq || V.has !== false || !cv || $("#vNone").hidden || panel.hidden) { eq.run = false; return; }
-    const dpr = window.devicePixelRatio || 1, w = Math.max(60, Math.round(cv.clientWidth * dpr)), h = Math.max(40, Math.round(cv.clientHeight * dpr));
+    // The picture is drawn at a modest size and stretched by the browser: a full-resolution canvas can overwhelm a tablet's graphics memory.
+    const big = Math.max(cv.clientWidth, cv.clientHeight), dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1 : 2) * Math.min(1, (coarse ? 900 : 1600) / Math.max(1, big));
+    const w = Math.max(60, Math.round(cv.clientWidth * dpr)), h = Math.max(40, Math.round(cv.clientHeight * dpr));
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     const g = cv.getContext("2d"), mode = vizMode();
     if (eq.mode !== mode) { g.clearRect(0, 0, w, h); eq.mode = mode; }
@@ -930,7 +934,7 @@ async function syncVideoInner() {
   $("#vFill").style.width = dur && pos != null ? Math.min(100, (pos / dur) * 100) + "%" : "0%";
   const key = c.id || c.title + c.artist;
   if (V.key === key) return;
-  V.eq = null; V.key = key; V.vid = null; V.off = loadOff(); V.segs = null; V.syncing = false; V.lat = loadLat(); showOff(); V.has = null; V.exited = false; applyAuto();
+  V.eq = null; V.triedFull = false; V.key = key; V.vid = null; V.off = loadOff(); V.segs = null; V.syncing = false; V.lat = loadLat(); showOff(); V.has = null; V.exited = false; applyAuto();
   $("#vTitle").textContent = c.title + " · " + c.artist;
   clearTimeout(V.dog);
   vid.pause(); vid.hidden = true;  // the old picture goes away; a new source replaces it only once one is found
@@ -941,7 +945,7 @@ async function syncVideoInner() {
     const info = await api("video/info?" + q);
     if (V.key !== key) return;
     if (!info.video_id) { V.has = false; vEq(c, key); applyAuto(); syncVideo(); return; }
-    V.vid = info.video_id; V.lite = false; V.has = true; V.segs = null; V.lat = loadLat();
+    V.vid = info.video_id; V.lite = vq() === "sd"; V.has = true; V.segs = null; V.lat = loadLat();
     loadVideo(vid); applyAuto(); syncVideo();
     loadSync(c, key);
   } catch (e) { if (V.key === key) { vNote(c, "Couldn't load the video (" + e.message + ")"); V.has = false; applyAuto(); syncVideo(); } }
@@ -957,6 +961,15 @@ function applyAuto() {
   p.classList.toggle("full", full);
   vWake();
 }
+const coarse = matchMedia("(pointer:coarse)").matches;
+const vq = () => { try { const x = localStorage.getItem("spottube.vq"); if (x === "sd" || x === "hd") return x; } catch { /* private mode */ } return coarse ? "sd" : "hd"; };  // tablets default to the lighter picture
+function paintQual() { const b = $("#vQual"); b.textContent = vq() === "sd" ? "SD" : "HD"; b.title = vq() === "sd" ? "480p: easy on a tablet. Tap for HD (up to 720p)" : "Up to 720p. Tap for SD (480p, easier on a tablet)"; }
+$("#vQual").onclick = () => {
+  try { localStorage.setItem("spottube.vq", vq() === "sd" ? "hd" : "sd"); } catch { /* not saved */ }
+  paintQual(); toast(vq() === "sd" ? "Video quality: SD (480p)" : "Video quality: HD (up to 720p)");
+  if (V.vid) { V.lite = vq() === "sd"; V.triedFull = false; loadVideo($("#vid")); }
+};
+paintQual();
 $("#vAuto").onclick = () => {
   V.auto = !V.auto; V.exited = false;
   try { localStorage.setItem("spottube.autofull", V.auto ? "1" : "0"); } catch { /* private mode */ }
@@ -1003,6 +1016,7 @@ $("#vid").addEventListener("error", () => {
   const v = $("#vid"), code = v.error && v.error.code;
   if (!V.vid) return;
   if (!V.lite) { V.lite = true; loadVideo(v); return; }  // try the smaller picture once
+  if (!V.triedFull) { V.triedFull = true; V.lite = false; loadVideo(v); return; }  // ...and the normal one again, if the small one failed
   v.hidden = true;
   vMsg(`This device couldn't play the video (error ${code || "?"}${code === 4 ? ": format not supported" : ""}).`);
 });

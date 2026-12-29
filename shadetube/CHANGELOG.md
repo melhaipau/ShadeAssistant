@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.18.0
+- Fix for the tablet freezing on a white screen while the music keeps playing. The visualisers were being drawn at the tablet's full screen resolution, 60 times a second, which can overwhelm its graphics memory. They are now drawn at a smaller size (and about 30 times a second on touch screens) and stretched up, which looks the same but is far lighter.
+- New **SD / HD** button on the video panel. Touch screens now start with the lighter 480p picture; tap it for HD (up to 720p). Computers start with HD. Your choice is remembered per device.
+- The log showed the video solver (Node) being killed for lack of memory ("returncode: -9"). Video lookups now run one at a time so they don't pile up on a small machine.
+- Songs sent to a speaker no longer include an empty artist or album, which a speaker could refuse ("The data provided is invalid"), causing the next few songs to be skipped.
+
+## 0.17.5
+- Fix: the error "couldn't play the video (error 4)" could appear even though the video was available. The log showed YouTube refusing the smaller 480p copy with "Sign in to confirm you're not a bot" while the normal copy worked. Now, if the smaller copy is refused, SpotTube serves the normal one, the page goes back to the normal picture if the small one fails, and a refused lookup is retried once.
+- Optional: if YouTube keeps asking for a sign-in, put a `cookies.txt` exported from a logged-in browser at `share/spottube/cookies.txt` (the Home Assistant "share" folder). SpotTube uses it automatically (copied first, never changed). This needs the app to be rebuilt, so update it from the store as usual.
+
+## 0.17.4
+- Fix for "This device couldn't play the video (error 4: format not supported)". Video choice is now limited to plain downloadable H.264 MP4 files (no streaming playlists, no AV1), the file type is sent correctly, and the smaller 480p fallback is an all-in-one MP4 that every device plays.
+- The add-on log now prints which video format it picked ("SpotTube video ..."), so a stubborn case can be diagnosed.
+
+## 0.17.3
+- Fix for touch screens: the Equaliser / Soundscope buttons (and the Auto button) were squeezed to the width of an icon button and overlapped each other. They now keep their natural width and sit side by side.
+
 ## 0.17.2
 - Soundscope is now much bigger: it fills the whole video area (and spills past the edges), with the caption and switch on top.
 - More movement: it zooms and kicks on every bass beat, spins faster, sends out rings on beats, wobbles with the mids, and has a second, smaller layer turning the opposite way.

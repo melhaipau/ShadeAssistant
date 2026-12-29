@@ -1,54 +1,140 @@
 # SpotTube for Home Assistant
 
-A Home Assistant take on [ShadeTube](https://github.com/shadesofdeath/ShadeTube): search YouTube Music
-and play it on any HA speaker. Two parts:
+A Home Assistant take on [ShadeTube](https://github.com/shadesofdeath/ShadeTube): search music, play it on any Home Assistant speaker,
+and put the music video (or a live visualiser) on a tablet. It started as a port of ShadeTube and has grown from there.
+
+Repo: <https://github.com/melhaipau/ShadeAssistant>
+
+## What it does
+
+- **Plays music on your speakers.** Search YouTube Music and play on any `media_player` (HomePods, Cast, Sonos, DLNA, Music Assistant...).
+  The audio is streamed through the app, so speakers only need to reach it over your network.
+- **Search for songs, albums and playlists.** Open an album or playlist, play it, shuffle it, or play from any song.
+  Search history is remembered. A playlist found in search can be saved to **Playlists** with **Save to my playlists**.
+- **Spotify library without Premium** (optional). Browse your Spotify playlists, saved albums, liked songs, new releases and
+  Spotify's own shelves. Songs play from the matching YouTube Music recording. Like songs and save albums, synced back to Spotify.
+- **A visible queue** that moves on to the next song by itself, per speaker, and survives restarts.
+- **Music videos** that follow what's playing, with automatic audio-to-video sync, full screen and an **Auto full screen** mode.
+- **Visualisers for songs with no video:** a live **Equaliser** or a **Soundscope**-style kaleidoscope, driven by the song's own audio.
+- **Touch layout** for wall tablets, with a Now playing page.
+- **Stop and clear all speakers** in one tap (player bar, Queue page, Now playing page, plus a Home Assistant button).
+
+## Parts
 
 | Part | Folder | What it does |
 |------|--------|--------------|
-| Add-on | `shadetube/` | Search (ytmusicapi), audio proxy (yt-dlp), web UI in the HA sidebar |
-| Integration + card | `custom_components/shadetube/` | A `media_player.spottube` entity with a queue, a `shadetube.search` service and a Lovelace card |
+| App (add-on) | `shadetube/` | Search (ytmusicapi), audio and video proxy (yt-dlp, ffmpeg), the web UI in the HA sidebar |
+| Integration + card | `custom_components/shadetube/` | A `media_player.spottube` entity with a queue, services (`shadetube.search`, `shadetube.stop_all`), a **Stop and clear all speakers** button entity and a Lovelace card |
 
 ## Install
 
-1. **Add-on**: Settings → Add-ons → Add-on Store → ⋮ → Repositories → add this repo's URL. Install **SpotTube**.
-   In *Configuration* set `base_url` to the address your speakers use to reach HA, e.g. `http://192.168.1.10:8099`. Start it.
-2. **Integration**: copy `custom_components/shadetube` into `/config/custom_components/` (or add the repo to HACS as a custom repository), restart HA.
+1. **App**: Settings → Apps (Add-ons) → Store → ⋮ → Repositories → add this repo's URL. Install **SpotTube**.
+   In *Configuration* set `base_url` to the address your speakers use to reach Home Assistant, e.g. `http://192.168.1.11:8099`. Start it.
+2. **Integration**: add this repo to HACS as a custom repository (or copy `custom_components/shadetube` into `/config/custom_components/`), restart HA.
    Settings → Devices & services → Add integration → **SpotTube**. Enter the same URL and pick your speaker.
-3. **Card**: the card loads automatically. Add it to a dashboard:
+3. **Card** (optional): it loads automatically. Add it to a dashboard:
    ```yaml
    type: custom:shadetube-card
    entity: media_player.spottube
    ```
 
+**Updating:** upload the new files to GitHub, then Settings → Apps → SpotTube → Check for updates → Update. Changes to the integration
+also need a HACS update and a Home Assistant restart. `shadetube/CHANGELOG.md` is shown in Home Assistant when you update.
+The version is shown at the bottom of the web UI's sidebar.
+
+**Entity name:** a new setup creates `media_player.spottube`. If you set it up on an older version, your player may have a long ID such as
+`media_player.shadetube_01m99m6n…`. To get a tidy one, open Settings → Devices & services → SpotTube → the entity → ⚙ → Entity ID
+and change it (then use the new ID in cards and automations).
+
+## Playing music
+
+- Pick a speaker in the player bar, search, and press play. Press **+** to queue a song. Play and queue buttons are on the left of each row.
+- Playing a song inside an album, playlist or Liked Songs queues the rest after it.
+- The **Queue** page shows what's playing and what's next, with remove, play now and clear. Queues are per speaker.
+- **HomePods / AirPlay:** if a speaker refuses the normal audio format, SpotTube retries with an MP3 version and remembers that for the speaker.
+- **Speaker groups:** a group is tried as one player first; if that fails, SpotTube starts each member itself (the members aren't locked in sync).
+- If a speaker starts playing something that isn't SpotTube's (for example someone uses Siri), SpotTube lets go of that speaker instead of fighting it.
+
+### Search, albums and playlists
+
+Search shows **Albums**, **Playlists** and **Songs**. Opening a playlist from search shows **Save to my playlists**: saved playlists appear on the
+**Playlists** page under "Saved from search", with or without Spotify connected. These are kept inside SpotTube (they are YouTube Music
+playlists, not created in your Spotify account). The album page shows the album you're listening to from the now-playing area too.
+
+### Liking songs and saving albums (Spotify)
+
+Each song row has a heart (and the player bar has one for what's playing): it adds the song to your Spotify **Liked Songs**,
+and removes it again. Album pages have **Add to library**. Both sync to your other Spotify apps. Songs from YouTube Music search are matched
+to Spotify by title and artist; if there's no confident match you get a message instead of a wrong song being liked.
+
 ## Spotify library (optional, no Premium needed)
-The web UI can show your Spotify playlists, saved albums and liked songs and play them from matching YouTube Music recordings.
-It signs in the way the Windows ShadeTube app does: with your `sp_dc` cookie from open.spotify.com, exchanged for a web-player token
+
+It signs in the way the ShadeTube app does: with your `sp_dc` cookie from open.spotify.com, exchanged for a web-player token
 and used against Spotify's internal Pathfinder API. No developer app, no Premium.
 
 1. Log in at <https://open.spotify.com> in your browser.
 2. Developer tools (F12) → Application/Storage → Cookies → `https://open.spotify.com` → copy the `sp_dc` value.
 3. In the app's web UI open **Spotify**, paste it and click **Connect**.
 
+The Home page mirrors ShadeTube's: a grid of Liked Songs and recent playlists/albums, then **New releases**, **Coming soon**
+(the first load scans your followed artists in the background and fills in over a minute or two, then refreshes every 12 hours),
+Spotify's own shelves when Spotify returns them for your account, and **Your albums**. Shelves scroll with left/right buttons.
+If a shelf is missing, open `<app-url>/api/spotify/home?debug=true` to see which sections Spotify sent.
+
 Notes: this isn't an official Spotify feature and breaks Spotify's terms; it can stop working when Spotify changes things
 (the app re-learns query hashes and the rotating signing secret on its own, but not every change). The cookie is a login for your
 account, stored in the app's private `/data` folder. Changing your Spotify password signs it out.
-The signing secret is read at runtime from the SpotTube author's published list, with a built-in fallback.
-Playlist track counts aren't shown (the library list doesn't include them).
-The Home page mirrors ShadeTube's: a grid of Liked Songs, pinned and recently played playlists/albums on top, then
-**New releases** (last two weeks, from artists you follow), **Coming soon** (announced releases; the first load scans your
-followed artists in the background and fills in over a minute or two, then refreshes every 12 hours), Spotify's own shelves
-(Made For You, Daily Mixes...) when Spotify returns them for your account, and **Your albums**.
-If a shelf is missing, open `<addon-url>/api/spotify/home?debug=true` to see exactly which sections Spotify sent; the add-on
-log also prints this once per start.
 
-Tests for the Spotify client run offline: `python3 tests/test_spotify_web.py`.
+## Music video
 
-## Queue
-Press **+** on a song to queue it, or Play on a song inside an album, playlist or Liked Songs to queue the rest after it.
-The **Queue** page (sidebar, or the queue button in the player bar) shows what's playing and what's next, with remove, play now
-and clear. The player bar shows the next song and a count. Queues are per speaker and survive an app restart (playback is not resumed).
+The video button in the player bar opens a panel with the song's music video. The sound still plays on your speaker; the video is
+silent and the page keeps it on the speaker's position. The **Video** entry in the sidebar opens it as a full page.
+
+**Choosing the video:** SpotTube looks at many candidates from YouTube Music and prefers the **official music video**, then the **most viewed**
+one that fits. It skips covers, live versions, remixes, slowed or sped-up edits and reactions, and checks the title, artist and length match.
+If there's no real video it falls back to the most viewed lyric video, visualiser or official-audio video. Only if there is none of those does a
+song count as having no video.
+
+**Sync:** the app lines the video up with the song automatically (it compares the two soundtracks, like ShadeTube does) and remembers the result.
+The **− / +** buttons adjust for your speaker's delay, once per speaker in that browser.
+
+**Full screen and Auto:** full screen is the button in the panel (or double-click the picture), with play/pause, previous and next that hide when
+the mouse is still. **Auto** (button on the panel, or "Auto full screen video" on the Now playing and Video pages) goes full screen by itself with each song:
+the video, or the visualiser if the song has none. It uses a window-sized view that needs no tap.
+
+**Quality:** the **SD / HD** button on the video panel switches between 480p (the default on touch screens, easy on a tablet) and up to 720p (the default on computers).
+
+**Slow starts:** a video can take a while to start. The title shows "loading video…" and SpotTube keeps waiting, only switching to a smaller picture if
+nothing arrives, and showing an error only after a minute. If a device can't play the video, the panel says why, and offers "Tap to start the video"
+when the browser blocks autoplay.
+
+### Visualisers for songs with no video
+
+Songs without a music video show their cover and a live visualiser. Switch between them under the picture (or tap the picture); the choice is remembered per device.
+
+- **Equaliser:** 24-32 bars with peak markers.
+- **Soundscope:** a big, spinning, mirrored kaleidoscope with fading trails, in the spirit of the old PlayStation CD player's Soundscope.
+  Bass drives the zoom and spin, beats send out rings, mids make it wobble and the highs shift the colours.
+
+The song plays on a speaker, so the page can't listen to it. SpotTube analyses the song's audio once (32 bands, 20 times a second) and the page draws
+from the speaker's position, so the visuals follow the real music and stop when you pause. If the analysis fails, the equaliser moves with a gentle animation.
+
+## Tablets and touch screens
+
+On touch devices the buttons, rows and menus are larger, the shelves swipe, and tapping the song in the player bar opens a
+**Now playing** page (big cover, controls, volume, "Up next" you can tap). To show SpotTube in a dashboard, add a **Panel (1 card)**
+view with a Webpage card for `http://<your HA IP>:8099`.
+
+## Stopping everything
+
+The square **Stop and clear all speakers** button in the player bar (every page), and the buttons on the Queue and Now playing pages, stop every speaker
+that is playing SpotTube and empty every queue. In Home Assistant:
+
+- a button entity, **SpotTube Stop and clear all speakers**, for dashboards;
+- the action `shadetube.stop_all`, e.g. in an automation (say, at bedtime).
 
 ## Use from automations
+
 ```yaml
 service: media_player.play_media
 target: { entity_id: media_player.spottube }
@@ -58,53 +144,29 @@ data:
 ```
 Add `enqueue: add` to queue instead of playing now.
 
-## Notes
-- Speakers must reach `base_url` over your LAN. Cast, Sonos, DLNA, and Music Assistant-backed players work with plain HTTP audio.
-- yt-dlp breaks when YouTube changes; the add-on upgrades it on every start, so restart it if playback fails.
-- Not included from the Windows app: Spotify library login, EQ/crossfade, downloads, lyrics, stats.
-- For personal use. Streaming YouTube audio this way is against YouTube's terms.
+## Troubleshooting
 
+- **Playback fails or videos are slow:** yt-dlp breaks when YouTube changes; the app upgrades it (and its `yt-dlp-ejs` solver script) on every start, so restart it.
+  The log lines "Signature solving failed" / "n challenge solving failed" mean the solver script is missing, which makes video links slow or missing.
+- **The tablet screen goes white while the music plays:** use the **SD** setting on the video panel (the default on touch screens) and keep the app up to date; the visualisers are drawn small and stretched to spare the tablet's graphics memory.
+  If the log shows `Error running node process (returncode: -9)`, the machine ran out of memory while solving YouTube's puzzle; close other heavy add-ons or give the host more RAM.
+- **The web UI looks old after an update** (no version in the sidebar, new buttons missing): the browser or app is showing a saved copy. Clear its cache once:
+  Chrome → Ctrl+Shift+Delete → "Cached images and files"; Home Assistant app → Settings → Companion app → Troubleshooting → Reset frontend cache;
+  Fully Kiosk → Clear Cache. From version 0.14.3 the page is no longer saved, so this shouldn't come back.
+- **"Sign in to confirm you're not a bot" in the log:** YouTube sometimes refuses the app's lookups. SpotTube retries and falls back to the normal picture, but if it keeps happening, export a
+  `cookies.txt` from a browser that is logged in to YouTube (a "cookies.txt" browser extension does this) and put it at `share/spottube/cookies.txt` in your Home Assistant `share` folder.
+  SpotTube copies and uses it automatically. Use a spare Google account if you'd rather not use your main one.
+- **Speakers play something at random:** use **Stop and clear all speakers**. Rooms no longer resume their last song after a restart.
+- **See what the app is doing:** the app log prints "SpotTube watcher", "SpotTube sync" and fallback lines; `<app-url>/api/debug/rooms` shows each speaker's state.
+- Speakers must reach `base_url` over your LAN.
 
-## Liking songs and saving albums
+## Tests
 
-Each song row has a heart (and the player bar has one for what's playing): it adds the song to your Spotify **Liked Songs**,
-and removes it again. Album pages have an **Add to library** button that saves the album to your Spotify library. Both sync to
-your other Spotify apps. Songs and albums from YouTube Music search are matched to Spotify by title and artist; if no
-confident match is found you'll get a message instead of a wrong song being liked. The play / add-to-queue buttons sit on the left of each row.
+They run offline: `python3 tests/test_spotify_web.py`, `test_watcher.py`, `test_align.py`, `test_videopick.py`, `test_viz.py`.
 
-## Music video
+## Credits and notes
 
-The video button in the player bar opens a small panel with the song's official music video. The sound still plays on your
-speaker; the video is silent and the page keeps it on the speaker's position. The add-on finds the video through YouTube Music
-(the song's linked video, else a search) and streams it from YouTube through the add-on at up to 720p. The add-on lines the video up with the song automatically (it compares the two soundtracks, like ShadeTube does) and remembers the result. The **− / +**
-buttons then adjust for your speaker's delay, once per speaker in that browser; for a song that can't be matched they nudge that song only. Songs without a music video show "No music video found". The video plays in the web UI only, not on the speaker.
-
-The video also has **full screen** (button in the panel, or double-click the picture) with play/pause, previous and next that hide
-when the mouse is still, and the **Video** entry in the sidebar opens it as a full page.
-
-## Tablets and touch screens
-
-On touch devices the buttons, rows and menus are larger, the shelves swipe, and tapping the song in the player bar opens a
-**Now playing** page (big cover, controls, volume, "Up next" you can tap). To show SpotTube in a dashboard, add a **Panel (1 card)**
-view with a Webpage card for `http://<your HA IP>:8099`.
-
-If the video doesn't play on a device, the panel says why (for example "error 4: format not supported"). It first retries
-with a smaller 480p picture, and shows "Tap to start the video" if the browser blocks autoplay.
-
-**Auto full screen video:** turn it on with the **Auto** button on the video panel, or the "Auto full screen video" button on the Now playing
-and Video pages. When a song has a music video the page switches to a full-window video by itself, and it closes again when the next song has none.
-(Browsers only allow their own full screen after a tap, so this uses a window-sized view that needs no tap. If you've started the browser's
-full screen yourself, it also leaves it when a song has no video.) The exit button in the video's corner leaves it for the current song.
-
-## Changelog
-
-`shadetube/CHANGELOG.md` is what Home Assistant shows in Settings → Apps → SpotTube (Changelog) and when you update.
-
-**Entity name:** a new setup creates `media_player.spottube`. If you set it up on an older version, your player may have a long ID such as
-`media_player.shadetube_01m99m6n…`. To get a tidy one, open **Settings → Devices & services → SpotTube → the entity → ⚙ → Entity ID** and change it
-(then use the new ID in cards and automations).
-
-## Stopping everything
-
-The **Stop and clear all speakers** button (Queue and Now playing pages) stops every speaker that is playing SpotTube and empties every queue.
-In Home Assistant, the action `shadetube.stop_all` does the same, e.g. as a dashboard button or an automation (say, at bedtime).
+- Based on [ShadeTube](https://github.com/shadesofdeath/ShadeTube) by shadesofdeath (Spotify sign-in method, home page layout, video sync idea).
+- Built on yt-dlp, ytmusicapi and ffmpeg.
+- For personal use. Streaming YouTube audio and video this way is against YouTube's terms, and the Spotify sign-in is against Spotify's.
+- Not included from the Windows app: crossfade/EQ settings, downloads, lyrics, stats.

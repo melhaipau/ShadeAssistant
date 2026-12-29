@@ -284,3 +284,7 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 #vpanel:not(.full):not(.page) #vNone img{max-height:30%}
 
 .ver{margin-top:8px;font-size:.72rem;color:var(--mute);opacity:.8}
+
+/* Text buttons in the video panel (Auto, Equaliser, Soundscope) keep their natural width on touch screens, where icon buttons are forced to 44px */
+#vpanel .ib.txt{width:auto;min-width:44px;padding:0 16px;white-space:nowrap;flex:none}
+.vmode{flex-wrap:wrap;justify-content:center;gap:8px}

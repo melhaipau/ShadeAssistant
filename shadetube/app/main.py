@@ -3,10 +3,12 @@ a per-speaker queue, and an audio proxy for Home Assistant media players."""
 import asyncio
 import functools
 import json
+import shutil
 import logging
 import os
 import random
 import re
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -52,11 +54,21 @@ _match_cache: dict[str, str] = {}
 
 
 # ───────────────────────── YouTube audio ─────────────────────────
-VIDEO_FORMAT = ("bestvideo[height<=720][vcodec^=avc1]/bestvideo[height<=720][ext=mp4]/"
-                "bestvideo[height<=720]/best[height<=720]/best")
+# Only plain downloadable files (protocol http/https): a streaming playlist (m3u8) or DASH manifest can't be played from a single address,
+# and H.264 in MP4 is what every tablet and phone browser can play. AV1 and VP9 are only a last resort.
+_HTTP = "[protocol^=http][protocol!*=dash][protocol!*=m3u8]"
+VIDEO_FORMAT = (f"bestvideo[height<=720][vcodec^=avc1]{_HTTP}/bestvideo[height<=720][ext=mp4][vcodec!^=av01]{_HTTP}/"
+                f"best[height<=720][ext=mp4][vcodec^=avc1]{_HTTP}/bestvideo[height<=720]{_HTTP}/best[height<=720]{_HTTP}/best{_HTTP}/best")
 
 
-LITE_FORMAT = "bestvideo[height<=480][vcodec^=avc1]/best[height<=480][ext=mp4]/best[height<=480]/best"
+LITE_FORMAT = (f"best[height<=480][ext=mp4][vcodec^=avc1]{_HTTP}/bestvideo[height<=480][vcodec^=avc1]{_HTTP}/"
+               f"best[height<=480][ext=mp4]{_HTTP}/best[height<=480]{_HTTP}/best{_HTTP}/best")
+
+
+COOKIES_SRC = "/share/spottube/cookies.txt"
+
+
+_resolve_slot = threading.Semaphore(1)  # one yt-dlp lookup at a time: each can start a Node process that needs a lot of memory
 
 
 def _resolve(video_id: str, video: bool | str = False) -> dict:
@@ -70,11 +82,29 @@ def _resolve(video_id: str, video: bool | str = False) -> dict:
         # Without it the video links come back slow (throttled) or missing.
         "remote_components": ["ejs:github"],
     }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+    # Optional: when YouTube answers "Sign in to confirm you're not a bot", a cookies.txt from a logged-in browser fixes it.
+    # Put it at /share/spottube/cookies.txt (the Samba "share" folder). It is copied first so yt-dlp can't change the original.
+    if os.path.isfile(COOKIES_SRC):
+        try:
+            shutil.copyfile(COOKIES_SRC, "/tmp/yt_cookies.txt")
+            opts["cookiefile"] = "/tmp/yt_cookies.txt"
+        except OSError:
+            pass
+    for attempt in (1, 2):
+        try:
+            with _resolve_slot, yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+            break
+        except Exception as e:
+            if attempt == 2 or "not a bot" not in str(e):
+                raise
+            time.sleep(2)  # the bot check comes and goes: one more try
     headers = dict(info.get("http_headers") or {})
     headers["Accept-Encoding"] = "identity"
-    return {"url": info["url"], "headers": headers, "at": time.time()}
+    if video:
+        print(f"SpotTube video {video_id} ({video}): {info.get('format_id')} {info.get('ext')} {info.get('vcodec')} "
+              f"{info.get('height')}p {info.get('protocol')}", flush=True)
+    return {"url": info["url"], "headers": headers, "at": time.time(), "ext": info.get("ext"), "video": bool(video)}
 
 
 async def get_stream(video_id: str, video: bool | str = False) -> dict:
@@ -247,16 +277,17 @@ async def start_track(entity_id: str, room: Room, track: dict) -> None:
             track = room.queue.pop(0)
     if not BASE_URL:
         raise HTTPException(400, "Set base_url in the app configuration, e.g. http://192.168.1.11:8099")
-    extra = {"title": track["title"]}
+    title = str(track.get("title") or "Unknown")
+    extra = {"title": title}
     if track.get("thumb"):
         extra["thumb"] = track["thumb"]
-        extra["metadata"] = {
-            "metadataType": 3,
-            "title": track["title"],
-            "artist": track.get("artist"),
-            "albumName": track.get("album"),
-            "images": [{"url": track["thumb"]}],
-        }
+        meta = {"metadataType": 3, "title": title, "images": [{"url": track["thumb"]}]}
+        # leave out anything missing: some speakers refuse a command that carries an empty artist or album
+        if track.get("artist"):
+            meta["artist"] = str(track["artist"])
+        if track.get("album"):
+            meta["albumName"] = str(track["album"])
+        extra["metadata"] = meta
     async def send(target: str, path: str) -> None:
         await ha_call("play_media", {
             "entity_id": target,
@@ -566,7 +597,12 @@ async def proxy_stream(video_id: str, request: Request, video: bool | str = Fals
         raise HTTPException(400, "Bad video id")
     key = (f"v{video if video == 'lite' else ''}:" if video else "") + video_id
     for attempt in (1, 2):
-        s = await get_stream(video_id, video)
+        try:
+            s = await get_stream(video_id, video)
+        except HTTPException:
+            if video != "lite":
+                raise
+            s = await get_stream(video_id, True)  # no smaller picture available: the normal one is better than an error
         headers = dict(s["headers"])
         if "range" in request.headers:
             headers["Range"] = request.headers["range"]
@@ -581,6 +617,9 @@ async def proxy_stream(video_id: str, request: Request, video: bool | str = Fals
             raise HTTPException(502, f"Upstream returned {r.status_code}")
     keep = ("content-type", "content-length", "content-range", "accept-ranges")
     out = {k: v for k, v in r.headers.items() if k.lower() in keep}
+    if video and s.get("ext") in ("mp4", "webm") and not out.get("content-type", "").startswith("video/"):
+        out = {k: v for k, v in out.items() if k.lower() != "content-type"}
+        out["content-type"] = "video/" + s["ext"]  # a wrong or generic type makes some browsers refuse the video
 
     async def body():
         try:

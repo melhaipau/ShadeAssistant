@@ -288,3 +288,25 @@ code{background:var(--s3);padding:2px 6px;border-radius:5px;font-size:.88em;word
 /* Text buttons in the video panel (Auto, Equaliser, Soundscope) keep their natural width on touch screens, where icon buttons are forced to 44px */
 #vpanel .ib.txt{width:auto;min-width:44px;padding:0 16px;white-space:nowrap;flex:none}
 .vmode{flex-wrap:wrap;justify-content:center;gap:8px}
+
+/* Party page */
+.partybox{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start;margin-top:12px}
+.qrcol{flex:none;width:min(300px,100%)}
+.qrbox{background:#fff;border-radius:16px;padding:10px;line-height:0}
+.qrbox svg{width:100%;height:auto;display:block}
+.qrbox.off{opacity:.35}
+.qrbtns{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.setcol{flex:1 1 320px;min-width:0;max-width:560px}
+.setcol h2{font-size:.95rem;margin:16px 0 6px}
+.setcol select,.setcol input{width:100%;min-height:40px;background:var(--s2);border:1px solid var(--line);border-radius:10px;padding:0 12px}
+.linkrow{display:flex;gap:8px}
+.rules{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rules label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--mute)}
+.chip{display:inline-block;background:var(--s2);border:1px solid var(--line);border-radius:999px;padding:4px 12px;margin:0 6px 6px 0}
+.chip em{font-style:normal;color:var(--accent);margin-left:4px}
+.qrbig{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:20px}
+.qrbig-in{text-align:center;max-width:min(92vw,86vh)}
+.qrbig-in h2{font-size:clamp(1.4rem,4vw,2.4rem);margin:0 0 14px}
+.qrbig-code{background:#fff;border-radius:20px;padding:14px;line-height:0;width:min(78vw,62vh);margin:0 auto}
+.qrbig-code svg{width:100%;height:auto}
+.qrbig-in p{color:var(--mute);margin:14px 0}

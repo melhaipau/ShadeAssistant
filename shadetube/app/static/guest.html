@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f0d0b">
+<title>SpotTube Party</title>
+<link rel="stylesheet" href="guest.css">
+</head>
+<body>
+<main id="g">
+  <header class="gh"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#ddff47"/><path d="M8 7.5v11l10-5.5z" fill="#13160a"/></svg><h1>SpotTube Party</h1></header>
+
+  <section id="who" class="card" hidden>
+    <h2>What's your name?</h2>
+    <p class="mute">So everyone can see who picked each song.</p>
+    <form id="nameForm"><input id="nameIn" maxlength="24" autocomplete="nickname" placeholder="Your name" aria-label="Your name" required><button class="btn pri" type="submit">Join the party</button></form>
+  </section>
+
+  <div id="app" hidden>
+    <section class="card now" id="now" aria-live="polite"></section>
+    <p id="allow" class="mute small"></p>
+    <form id="searchForm" role="search"><input id="q" type="search" placeholder="Search for a song" autocomplete="off" enterkeyhint="search" aria-label="Search for a song"><button class="btn pri" type="submit">Search</button></form>
+    <div id="results"></div>
+    <h2 id="nextH">Up next</h2>
+    <div id="next"></div>
+    <p class="mute small foot"><span id="me"></span> <button id="rename" class="link" type="button">Change name</button></p>
+  </div>
+  <div id="msg" class="msg" hidden role="alert"></div>
+  <div id="toast" class="toast" hidden role="status"></div>
+</main>
+<script src="guest.js"></script>
+</body>
+</html>

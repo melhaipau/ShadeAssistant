@@ -16,6 +16,7 @@ Repo: <https://github.com/melhaipau/ShadeAssistant>
 - **A visible queue** that moves on to the next song by itself, per speaker, and survives restarts.
 - **Music videos** that follow what's playing, with automatic audio-to-video sync, full screen and an **Auto full screen** mode.
 - **Visualisers for songs with no video:** a live **Equaliser** or a **Soundscope**-style kaleidoscope, driven by the song's own audio.
+- **Party mode:** guests scan a QR code and add songs to the queue from their own phones.
 - **Touch layout** for wall tablets, with a Now playing page.
 - **Stop and clear all speakers** in one tap (player bar, Queue page, Now playing page, plus a Home Assistant button).
 
@@ -125,6 +126,22 @@ On touch devices the buttons, rows and menus are larger, the shelves swipe, and 
 **Now playing** page (big cover, controls, volume, "Up next" you can tap). To show SpotTube in a dashboard, add a **Panel (1 card)**
 view with a Webpage card for `http://<your HA IP>:8099`.
 
+## Party mode (guests add songs with a QR code)
+
+Open **Party** in the sidebar, choose the speaker the guests' songs should play on, and turn it on. A QR code appears; **Show big on screen** fills the screen with it
+(good for a wall tablet). Guests on your Wi-Fi scan it, enter a name and get a simple page where they can search, add songs and see what's playing and up next.
+
+- Guests **can** only: search, add songs, see the queue. **They can't** skip, pause, change volume, clear the queue or see your Spotify.
+- **Rules** (on the Party page): songs per guest in a number of minutes (default 3 in 10), a queue limit (30), and a longest song (10 minutes). The same song can't be queued twice.
+  The limit is per guest and per phone address, so clearing the browser doesn't give a fresh allowance.
+- Songs show "added by <name>" in the queue. If nothing is playing, the first guest song starts it.
+- **Make a new code** at any time: the old QR code and link stop working at once. Turning party mode off does the same for guests, without changing the code.
+- The QR code points at `base_url` (for example `http://192.168.1.11:8099/guest?t=...`), so set that to an address guests' phones can reach. Guests must be on a network that can reach it
+  (your normal Wi-Fi, or a guest network if your router lets it reach Home Assistant).
+- **Security:** the QR code carries a secret, so only people who see it can add songs. But the full SpotTube controls are on the same port, and anyone who knows that address can open them.
+  If that matters, turn on **lock_admin** in the app configuration: the controls then only work from Home Assistant (the sidebar panel and the integration), while guests and your speakers
+  still work. A tablet that opens SpotTube directly at `http://<ip>:8099` is locked out when it's on; open SpotTube from the Home Assistant sidebar instead.
+
 ## Stopping everything
 
 The square **Stop and clear all speakers** button in the player bar (every page), and the buttons on the Queue and Now playing pages, stop every speaker
@@ -164,7 +181,7 @@ Add `enqueue: add` to queue instead of playing now.
 
 ## Tests
 
-They run offline: `python3 tests/test_spotify_web.py`, `test_watcher.py`, `test_align.py`, `test_videopick.py`, `test_viz.py`.
+They run offline: `python3 tests/test_spotify_web.py`, `test_watcher.py`, `test_align.py`, `test_videopick.py`, `test_viz.py`, `test_party.py`, `test_guest.py`.
 
 ## Credits and notes
 

@@ -4,6 +4,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmt = (s) => (s || s === 0) ? Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0") : "";
 
 const I = {
+  party: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg>',
   video: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M16 10.5l5-3v9l-5-3z"/></svg>',
   heartO: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 20.5l-1.4-1.3C5.9 14.9 3 12.3 3 9.1 3 6.5 5 4.5 7.5 4.5c1.7 0 3.4.9 4.5 2.3 1.1-1.4 2.8-2.3 4.5-2.3C19 4.5 21 6.5 21 9.1c0 3.2-2.9 5.8-7.6 10.1z"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/></svg>',
@@ -79,7 +80,7 @@ function trackRows(tracks, { playFromHere = false, allLiked = false } = {}) {
         <button class="ib" data-act="queue" data-i="${i}" aria-label="Add ${esc(t.title)} to queue" title="Add to queue">${I.plus}</button>
       </div>
       ${t.thumb ? `<img src="${esc(t.thumb)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
-      <div class="t"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
+      <div class="t"><b>${esc(t.title)}</b><span>${esc(t.artist)}${t.by ? ` · added by ${esc(t.by)}` : ""}</span></div>
       <div class="al">${t.album_id ? `<a href="${albumHref(t.album_id)}">${esc(t.album || "")}</a>` : esc(t.album || "")}</div>
       <div class="du">${fmt(t.duration)}</div>
       <div class="rl">${likeBtn(t.liked, i)}</div>
@@ -170,6 +171,7 @@ const NAV = [
   ["#/liked", "Liked songs", I.heart],
   ["#/video", "Video", I.video],
   ["#/queue", "Queue", I.queue],
+  ["#/party", "Party", I.party],
   ["#/connect", "Spotify", I.link],
 ];
 
@@ -200,6 +202,7 @@ async function route() {
     else if (name === "ytalbum") await viewDetail("ytalbum", arg);
     else if (name === "ytplaylist") await viewDetail("ytplaylist", arg);
     else if (name === "queue") paintQueue();
+    else if (name === "party") await viewParty();
     else if (name === "video") viewVideo();
     else if (name === "now") viewNow();
     else if (name === "connect") viewConnect();
@@ -232,7 +235,7 @@ async function library() {
 const plTile = (p) => `<a class="tile" href="#/playlist/${esc(p.id)}">${cover(p.image, I.list)}<b>${esc(p.name)}</b><span>${p.owner ? esc(p.owner) : "Playlist"}</span></a>`;
 const alTile = (a) => `<a class="tile" href="#/album/${esc(a.id)}">${cover(a.image)}<b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? " · " + esc(a.year) : ""}</span></a>`;
 
-const UI_VERSION = "0.18.2";
+const UI_VERSION = "0.19.0";
 const HOME_TTL = 5 * 60 * 1000;
 const feedCard = (c) => {
   const liked = c.kind === "liked";
@@ -446,6 +449,74 @@ async function toggleAlbumSave(btn) {
 
 async function refreshStatus() {
   try { S.sp = await api("spotify/status"); } catch { /* keep defaults */ }
+}
+
+/* ───────── party: let guests add songs by scanning a QR code ───────── */
+let partyTimer;
+async function viewParty() {
+  const [p, players] = await Promise.all([api("party"), api("players").catch(() => [])]);
+  const list = Array.isArray(players) ? players : (players.players || []);
+  const speakers = list.map((x) => `<option value="${esc(x.entity_id)}" ${x.entity_id === (p.entity_id || S.player) ? "selected" : ""}>${esc(x.name || x.entity_id)}</option>`).join("");
+  let qr = "";
+  if (p.url) { try { qr = QR.svg(p.url, { ecl: "M", margin: 2 }); } catch (e) { qr = `<p class="muted">${esc(e.message)}</p>`; } }
+  $("#view").innerHTML = `<h1>Party</h1>
+    <p class="muted" style="max-width:620px">Show this code and anyone on your Wi-Fi can scan it, pick a name, search for songs and add them to the queue from their own phone. They can't do anything else: no skipping, no volume, no changes to your account.</p>
+    ${!p.base_url_set ? '<div class="note err">Set <b>base_url</b> in the app configuration (for example http://192.168.1.11:8099) so the QR code can point at your Home Assistant.</div>' : ""}
+    <div class="partybox">
+      <div class="qrcol">
+        <div class="qrbox ${p.enabled ? "" : "off"}">${qr || '<p class="muted">No address yet.</p>'}</div>
+        ${p.enabled ? "" : '<p class="muted">Party mode is off, so guests can\'t use this code yet.</p>'}
+        <div class="qrbtns">
+          <button class="btn ${p.enabled ? "" : "pri"}" id="pToggle">${p.enabled ? "Turn party mode off" : "Turn party mode on"}</button>
+          <button class="btn" id="pBig" ${qr && p.url ? "" : "disabled"}>Show big on screen</button>
+        </div>
+      </div>
+      <div class="setcol">
+        <h2>Songs go to</h2>
+        <select id="pSpeaker" aria-label="Speaker for guests' songs"><option value="">Choose a speaker…</option>${speakers}</select>
+        <h2>Link</h2>
+        <div class="linkrow"><input id="pUrl" readonly value="${esc(p.url)}" aria-label="Guest link"><button class="btn" id="pCopy" ${p.url ? "" : "disabled"}>Copy</button></div>
+        <h2>Rules</h2>
+        <div class="rules">
+          <label>Songs per guest<input id="pPer" type="number" min="1" max="50" value="${p.per_guest}"></label>
+          <label>in this many minutes<input id="pWin" type="number" min="1" max="240" value="${p.window_min}"></label>
+          <label>Queue limit<input id="pMax" type="number" min="1" max="200" value="${p.max_queue}"></label>
+          <label>Longest song (min, 0 = any)<input id="pLen" type="number" min="0" max="60" value="${p.max_minutes}"></label>
+        </div>
+        <p><button class="btn" id="pSave">Save rules</button> <button class="btn" id="pReset" title="Makes the old QR code stop working">Make a new code</button></p>
+        ${p.locked ? '<p class="muted">The controls are locked to Home Assistant (lock_admin is on), so guests can only use the party page.</p>'
+    : '<p class="muted">Tip: anyone who knows your Home Assistant address and port can still open all of SpotTube. Turn on <b>lock_admin</b> in the app configuration to keep the controls to Home Assistant only.</p>'}
+        <h2>Guests</h2>
+        <div id="pGuests">${p.guests.length ? p.guests.map((g) => `<span class="chip">${esc(g.name)} <em>${g.adds}</em></span>`).join("") : '<span class="muted">Nobody yet.</span>'}</div>
+      </div>
+    </div>`;
+  const set = async (body) => { await post("party", body); viewParty(); };
+  $("#pToggle").onclick = async () => {
+    try {
+      const sp = $("#pSpeaker").value || S.player;
+      if (!p.enabled && !sp) return toast("Choose a speaker first", true);
+      await set({ enabled: !p.enabled, entity_id: sp || undefined });
+    } catch (e) { toast(e.message, true); }
+  };
+  $("#pSpeaker").onchange = (e) => set({ entity_id: e.target.value }).then(() => toast("Speaker saved")).catch((x) => toast(x.message, true));
+  $("#pSave").onclick = () => set({ per_guest: +$("#pPer").value, window_min: +$("#pWin").value, max_queue: +$("#pMax").value, max_minutes: +$("#pLen").value }).catch((x) => toast(x.message, true));
+  $("#pReset").onclick = async () => { if (confirm("Make a new code? The old QR code and link will stop working.")) { await post("party/reset", {}); viewParty(); } };
+  $("#pCopy").onclick = async () => { try { await navigator.clipboard.writeText(p.url); toast("Link copied"); } catch { $("#pUrl").select(); toast("Press Ctrl+C to copy"); } };
+  $("#pBig").onclick = () => bigQr(p.url);
+  clearInterval(partyTimer);
+  partyTimer = setInterval(async () => {
+    if (!location.hash.startsWith("#/party")) return clearInterval(partyTimer);
+    try { const q = await api("party"); $("#pGuests").innerHTML = q.guests.length ? q.guests.map((g) => `<span class="chip">${esc(g.name)} <em>${g.adds}</em></span>`).join("") : '<span class="muted">Nobody yet.</span>'; } catch { /* ignore */ }
+  }, 10000);
+}
+function bigQr(url) {
+  const o = document.createElement("div"); o.className = "qrbig"; o.setAttribute("role", "dialog"); o.setAttribute("aria-label", "Scan to add songs");
+  o.innerHTML = `<div class="qrbig-in"><h2>Scan to add songs</h2><div class="qrbig-code">${QR.svg(url, { ecl: "M", margin: 2 })}</div><p>Join the party and pick the music</p><button class="btn pri" autofocus>Close</button></div>`;
+  const close = () => { o.remove(); document.removeEventListener("keydown", esc2); };
+  const esc2 = (e) => { if (e.key === "Escape") close(); };
+  o.onclick = (e) => { if (e.target === o || e.target.closest("button")) close(); };
+  document.addEventListener("keydown", esc2);
+  document.body.append(o);
 }
 
 function viewConnect() {

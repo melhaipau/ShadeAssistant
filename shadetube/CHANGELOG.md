@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.0
+- **Party mode: guests add songs with a QR code.** New **Party** page in the sidebar. Turn it on, pick the speaker, and show the QR code (or press "Show big on screen" to fill the tablet with it). Anyone on your Wi-Fi scans it, types a name, searches and adds songs to the queue from their own phone. A guest can only search, see what's playing and next, and add songs: no skipping, no volume, no access to your Spotify or settings.
+- Rules you control: songs per guest in a time window (default 3 in 10 minutes), a queue limit, and a longest song length. The same song can't be added twice, and a guest who clears their browser doesn't get a fresh allowance on the same phone. Songs show "added by <name>" in the queue. "Make a new code" stops the old QR code working straight away.
+- If nothing is playing, the first guest song starts by itself (and is retried if the speaker is busy).
+- New app option **lock_admin** (off by default). Turn it on to make the full SpotTube controls reachable only from Home Assistant, so guests who know the address can't open the main app. Guests and speakers keep working. A tablet that opens SpotTube directly at the app's address (not through Home Assistant) is locked out when this is on.
+- The app has its own small QR code generator, so nothing extra is installed.
+
 ## 0.18.2
 - Fix: pressing play (on a song, or the play button in the player bar) right after stopping or clearing the speakers could fail with an error ("502 Bad Gateway" in the log) because the speaker refuses new commands for a few seconds. Playing a song now retries up to 3 more times, 3 seconds apart, and the player bar's play button retries too, so it just starts a few seconds late instead of failing.
 

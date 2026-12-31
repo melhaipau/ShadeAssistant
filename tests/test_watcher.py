@@ -58,7 +58,7 @@ async def run(steps):
     real_sleep, real_mono = asyncio.sleep, time.monotonic
     clock = [real_mono()]
     main.time.monotonic = lambda: clock[0]
-    room.tick = clock[0]
+    room.tick = room.started = clock[0]
     task = asyncio.create_task(main.watcher())
     async def fast_sleep(_): await real_sleep(0)
     main.asyncio.sleep = fast_sleep

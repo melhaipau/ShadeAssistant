@@ -403,6 +403,15 @@ async def watcher() -> None:
     while True:
         await asyncio.sleep(2)
         for entity_id, room in list(rooms.items()):
+            if (not room.current and room.queue and room.queue[0].get("by") and party.cfg["enabled"]
+                    and entity_id == party.cfg["entity_id"] and time.monotonic() >= room.retry_at):
+                try:  # a guest's song is waiting and nothing is playing (the speaker refused earlier): try again
+                    await advance(entity_id, room)
+                    save_rooms()
+                except Exception as e:
+                    _log(f"{entity_id}: couldn't start a guest's song yet: {getattr(e, 'detail', e)}")
+                    room.retry_at = time.monotonic() + 15
+                continue
             if not room.current:
                 continue
             try:
@@ -1165,6 +1174,155 @@ async def sp_lookup(req: SaveReq):
     if not sid:
         return {"id": None, "saved": False}
     return {"id": sid, "saved": (await sp.are_saved(req.kind, [sid])).get(sid, False)}
+
+
+# ───────── party mode: guests add songs from their phones (see party.py) ─────────
+import ipaddress
+from party import Party, clean_text, safe_track
+
+party = Party(os.path.join(DATA_DIR, "party.json"))
+LOCK_ADMIN = os.environ.get("LOCK_ADMIN", "").lower() in ("1", "true", "yes")
+_BASE_HOST = (BASE_URL.split("//")[-1].split("/")[0].split(":")[0]) if BASE_URL else ""
+_guest_state_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _guest_ok(t: str | None) -> None:
+    if not party.cfg["enabled"]:
+        raise HTTPException(403, "Party mode is switched off right now.")
+    if not party.token_ok(t):
+        raise HTTPException(403, "This QR code isn't valid any more. Ask the host for a new one.")
+
+
+def party_url() -> str:
+    return f"{BASE_URL.rstrip('/')}/guest?t={party.cfg['token']}" if BASE_URL else ""
+
+
+class PartyReq(BaseModel):
+    enabled: bool | None = None
+    entity_id: str | None = None
+    per_guest: int | None = None
+    window_min: int | None = None
+    max_queue: int | None = None
+    max_minutes: int | None = None
+
+
+@app.get("/api/party")
+async def party_get():
+    return {**{k: v for k, v in party.cfg.items() if k != "token"}, "url": party_url(), "guests": party.guest_list(),
+            "base_url_set": bool(BASE_URL), "locked": LOCK_ADMIN}
+
+
+@app.post("/api/party")
+async def party_set(req: PartyReq):
+    party.update(req.model_dump())
+    return await party_get()
+
+
+@app.post("/api/party/reset")
+async def party_reset():
+    party.reset_token()
+    return await party_get()
+
+
+@app.get("/guest")
+async def guest_page():
+    from fastapi.responses import HTMLResponse
+    html = open(os.path.join(os.path.dirname(__file__), "static", "guest.html"), encoding="utf-8").read()
+    ver = os.environ.get("APP_VERSION") or "dev"
+    html = html.replace('href="guest.css"', f'href="guest.css?v={ver}"').replace('src="guest.js"', f'src="guest.js?v={ver}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/guest/state")
+async def guest_state(request: Request, t: str = "", gid: str = ""):
+    _guest_ok(t)
+    ent = party.cfg["entity_id"]
+    room = rooms.get(ent)
+    cached = _guest_state_cache.get(ent)
+    if cached and time.monotonic() - cached[0] < 3:
+        playing = cached[1]
+    else:
+        st = await ha_state(ent) if ent else None
+        playing = {"state": st["state"] if st else None}
+        _guest_state_cache[ent] = (time.monotonic(), playing)
+    pick = lambda x: {k: x.get(k) for k in ("title", "artist", "thumb", "by", "duration")}
+    left, wait = party.allowance(gid[:64], request.client.host if request.client else "?")
+    return {"state": playing["state"], "current": pick(room.current) if room and room.current else None,
+            "queue": [pick(x) for x in (room.queue[:30] if room else [])], "queue_total": len(room.queue) if room else 0,
+            "left": left, "wait": wait, "per_guest": party.cfg["per_guest"], "window_min": party.cfg["window_min"]}
+
+
+@app.get("/api/guest/search")
+async def guest_search(request: Request, t: str = "", q: str = "", gid: str = ""):
+    _guest_ok(t)
+    q = q.strip()[:100]
+    if not q:
+        return {"songs": []}
+    if not party.search_ok((gid[:64] or "?") + "|" + (request.client.host if request.client else "?")):
+        raise HTTPException(429, "Slow down a little. Try again in a few seconds.")
+    raw = await asyncio.to_thread(ytm.search, q, filter="songs", limit=15)
+    return {"songs": [{
+        "id": r["videoId"], "title": r.get("title"), "artist": _names(r), "album": (r.get("album") or {}).get("name"),
+        "duration": r.get("duration_seconds"), "thumb": _thumb(r),
+    } for r in raw if r.get("videoId")]}
+
+
+class GuestAdd(BaseModel):
+    gid: str
+    name: str = ""
+    track: dict
+
+
+@app.post("/api/guest/add")
+async def guest_add(request: Request, body: GuestAdd, t: str = ""):
+    _guest_ok(t)
+    ent = party.cfg["entity_id"]
+    if not ent:
+        raise HTTPException(409, "The host hasn't picked a speaker yet.")
+    gid, name = body.gid[:64], clean_text(body.name, 24) or "Guest"
+    ip = request.client.host if request.client else "?"
+    track = safe_track(body.track, name)
+    if not track:
+        raise HTTPException(400, "That song couldn't be added.")
+    room = room_for(ent)
+    if any(x.get("id") == track["id"] for x in room.queue) or (room.current and room.current.get("id") == track["id"]):
+        raise HTTPException(409, "That song is already playing or in the queue.")
+    if len(room.queue) >= party.cfg["max_queue"]:
+        raise HTTPException(429, "The queue is full right now. Try again after a few songs have played.")
+    mx = party.cfg["max_minutes"]
+    if mx and (track.get("duration") or 0) > mx * 60:
+        raise HTTPException(400, f"That one is too long (the limit is {mx} minutes).")
+    left, wait = party.allowance(gid, ip)
+    if left <= 0:
+        raise HTTPException(429, f"You've added {party.cfg['per_guest']} songs. You can add another in {max(1, round(wait / 60))} min.")
+    room.queue.append(track)
+    party.record_add(gid, name, ip)
+    if not room.current:
+        try:
+            await advance(ent, room)  # nothing playing: start it. If the speaker refuses, the watcher keeps trying
+        except HTTPException:
+            pass
+    save_rooms()
+    left, wait = party.allowance(gid, ip)
+    return {"ok": True, "left": left, "wait": wait, "position": len(room.queue)}
+
+
+@app.middleware("http")
+async def lock_admin_to_ha(request: Request, call_next):
+    """Optional (the lock_admin setting): only Home Assistant itself may use the controls; guests and speakers keep their own doors."""
+    if LOCK_ADMIN:
+        p = request.url.path
+        host = request.client.host if request.client else ""
+        try:
+            ip = ipaddress.ip_address(host)
+            # Home Assistant itself shows up as a Docker address, or as the machine's own address (the one in base_url)
+            inside = ip.is_loopback or ip in ipaddress.ip_network("172.16.0.0/12") or host == _BASE_HOST
+        except ValueError:
+            inside = False
+        if not inside and not p.startswith(("/guest", "/api/guest/", "/api/audio/", "/api/mp3/", "/api/health")):
+            from fastapi.responses import PlainTextResponse
+            return PlainTextResponse("SpotTube's controls are locked to Home Assistant. Open SpotTube from the sidebar in Home Assistant.", status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")

@@ -132,9 +132,9 @@ Open **Party** in the sidebar, choose the speaker the guests' songs should play 
 (good for a wall tablet). Guests on your Wi-Fi scan it, enter a name and get a simple page where they can search, add songs and see what's playing and up next.
 
 - Guests **can** only: search, add songs, see the queue. **They can't** skip, pause, change volume, clear the queue or see your Spotify.
-- **Rules** (on the Party page): songs per guest in a number of minutes (default 3 in 10), a queue limit (30), and a longest song (10 minutes). The same song can't be queued twice.
+- **Rules** (on the Party page): songs per guest in a number of minutes (default 3 in 10), a limit on waiting guest songs (30; your own queued songs don't count), and a longest song (10 minutes). The same song can't be queued twice.
   The limit is per guest and per phone address, so clearing the browser doesn't give a fresh allowance.
-- Songs show "added by <name>" in the queue. If nothing is playing, the first guest song starts it.
+- Songs show "added by <name>" in the queue. They go in after your next song (and after guest songs already waiting there), so your own queue carries on after them. If nothing is playing, the first guest song starts it.
 - **Make a new code** at any time: the old QR code and link stop working at once. Turning party mode off does the same for guests, without changing the code.
 - The QR code points at `base_url` (for example `http://192.168.1.11:8099/guest?t=...`), so set that to an address guests' phones can reach. Guests must be on a network that can reach it
   (your normal Wi-Fi, or a guest network if your router lets it reach Home Assistant).

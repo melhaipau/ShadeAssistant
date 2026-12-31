@@ -1287,7 +1287,7 @@ async def guest_add(request: Request, body: GuestAdd, t: str = ""):
     room = room_for(ent)
     if any(x.get("id") == track["id"] for x in room.queue) or (room.current and room.current.get("id") == track["id"]):
         raise HTTPException(409, "That song is already playing or in the queue.")
-    if len(room.queue) >= party.cfg["max_queue"]:
+    if sum(1 for t in room.queue if t.get("by")) >= party.cfg["max_queue"]:  # only guest songs count, not your own queue
         raise HTTPException(429, "The queue is full right now. Try again after a few songs have played.")
     mx = party.cfg["max_minutes"]
     if mx and (track.get("duration") or 0) > mx * 60:
@@ -1295,7 +1295,15 @@ async def guest_add(request: Request, body: GuestAdd, t: str = ""):
     left, wait = party.allowance(gid, ip)
     if left <= 0:
         raise HTTPException(429, f"You've added {party.cfg['per_guest']} songs. You can add another in {max(1, round(wait / 60))} min.")
-    room.queue.append(track)
+    # Guest songs go in after YOUR next song (and after guest songs already waiting there), so you stay in charge of what's next
+    i = 0
+    while i < len(room.queue) and room.queue[i].get("by"):
+        i += 1
+    if i < len(room.queue):
+        i += 1
+    while i < len(room.queue) and room.queue[i].get("by"):
+        i += 1
+    room.queue.insert(i, track)
     party.record_add(gid, name, ip)
     if not room.current:
         try:
@@ -1304,7 +1312,7 @@ async def guest_add(request: Request, body: GuestAdd, t: str = ""):
             pass
     save_rooms()
     left, wait = party.allowance(gid, ip)
-    return {"ok": True, "left": left, "wait": wait, "position": len(room.queue)}
+    return {"ok": True, "left": left, "wait": wait, "position": i + 1}
 
 
 @app.middleware("http")

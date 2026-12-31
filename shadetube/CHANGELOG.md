@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.2
+- Party mode: guest songs now go into the queue after your next song (and after any guest songs already waiting there), instead of at the very end. Your own queue carries on after them.
+
+## 0.19.1
+- Party mode: the queue limit now only counts songs guests added. Before, your own queued songs (for example a whole playlist) counted too, so guests saw "the queue is full" straight away.
+
 ## 0.19.0
 - **Party mode: guests add songs with a QR code.** New **Party** page in the sidebar. Turn it on, pick the speaker, and show the QR code (or press "Show big on screen" to fill the tablet with it). Anyone on your Wi-Fi scans it, types a name, searches and adds songs to the queue from their own phone. A guest can only search, see what's playing and next, and add songs: no skipping, no volume, no access to your Spotify or settings.
 - Rules you control: songs per guest in a time window (default 3 in 10 minutes), a queue limit, and a longest song length. The same song can't be added twice, and a guest who clears their browser doesn't get a fresh allowance on the same phone. Songs show "added by <name>" in the queue. "Make a new code" stops the old QR code working straight away.

@@ -83,7 +83,7 @@ r, e = run(add("g2", song(5), name="<b>Alex</b>", ip="192.168.1.51"))
 check("names are cleaned", e is None and main.rooms[ENT].queue[-1]["by"] == "bAlex/b")
 r, e = run(add("g3", song(6), name="Kim", ip="192.168.1.52"))
 _, e = run(add("g4", song(7), name="Lee", ip="192.168.1.53"))
-check("full queue is refused", e is not None and e.status_code == 429 and "full" in e.detail)
+check("full of guest songs is refused", e is not None and e.status_code == 429 and "full" in e.detail)
 _, e = run(add("g5", {"id": "../../etc", "title": "x"}, ip="192.168.1.54"))
 check("rubbish track is refused", e is not None and e.status_code == 400)
 st, e = run(main.guest_state(_Req(), t=tok, gid="g1"))
@@ -109,5 +109,13 @@ check("lock on: Home Assistant (ingress and the host) still can", asyncio.run(th
 check("lock on: the machine itself (its base_url address) can too", asyncio.run(through("/api/stop_all", "192.168.1.11")))
 check("lock on: the guest page, guest API and speaker audio stay open", all(asyncio.run(through(x, "192.168.1.60")) for x in ("/guest", "/guest.js", "/api/guest/add", "/api/audio/abc", "/api/mp3/abc")))
 main.LOCK_ADMIN = False
+# ordering: guest songs go after the owner's next song
+main.party.update({"per_guest": 10, "max_queue": 50})
+main.rooms[ENT].queue = [{"id": "ownerAAAAA1", "title": "Own1"}, {"id": "ownerAAAAA2", "title": "Own2"}]
+run(add("o1", song(21, id="newsong21ab"), name="A", ip="10.1.1.1")); run(add("o2", song(22, id="newsong22ab"), name="B", ip="10.1.1.2"))
+check("guest songs go after my next song, in order", [x["title"] for x in main.rooms[ENT].queue] == ["Own1", "Song 21", "Song 22", "Own2"])
+r, e = run(add("o3", song(23, id="newsong23ab"), name="C", ip="10.1.1.3"))
+check("reported position is right", r["position"] == 4)
+
 print("\n%d failure(s)" % failures)
 sys.exit(1 if failures else 0)
